@@ -239,8 +239,11 @@ Australia/Lord_Howe
 Australia/Melbourne
 Australia/Perth
 Australia/Sydney
+<<<<<<< HEAD
 CST6CDT
 EST5EDT
+=======
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
 Etc/GMT
 Etc/GMT+1
 Etc/GMT+10
@@ -311,8 +314,11 @@ Factory
 Indian/Chagos
 Indian/Maldives
 Indian/Mauritius
+<<<<<<< HEAD
 MST7MDT
 PST8PDT
+=======
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
 Pacific/Apia
 Pacific/Auckland
 Pacific/Bougainville
@@ -359,6 +365,10 @@ Brazil/DeNoronha
 Brazil/East
 Brazil/West
 CET
+<<<<<<< HEAD
+=======
+CST6CDT
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
 Canada/Atlantic
 Canada/Central
 Canada/Eastern
@@ -372,6 +382,10 @@ Chile/EasterIsland
 Cuba
 EET
 EST
+<<<<<<< HEAD
+=======
+EST5EDT
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
 Egypt
 Eire
 Etc/GMT+0
@@ -397,6 +411,10 @@ Kwajalein
 Libya
 MET
 MST
+<<<<<<< HEAD
+=======
+MST7MDT
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
 Mexico/BajaNorte
 Mexico/BajaSur
 Mexico/General
@@ -594,5 +612,9 @@ Atlantic/Faeroe
 Europe/Kiev
 Europe/Nicosia
 HST
+<<<<<<< HEAD
+=======
+PST8PDT
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
 Pacific/Ponape
 Pacific/Truk

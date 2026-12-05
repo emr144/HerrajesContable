@@ -28,7 +28,12 @@ except ImportError as e:
 class App(tb.Window):
     def __init__(self):
         self._aplicar_dpi_awareness()
+<<<<<<< HEAD
         super().__init__(themename=st.THEME_NAME)
+=======
+        # Inicializar la ventana con el tema oscuro
+        super().__init__(themename="darkly")
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
         
         try:
             # 1. Cargar Estética
@@ -42,11 +47,20 @@ class App(tb.Window):
             self.tab_icons = {}
             self.after(0, self._ajustar_tamano_ventana)
 
+<<<<<<< HEAD
             # Configurar la lista desplegable nativa del Combobox.
             self.option_add('*TCombobox*Listbox.background', st.BG_INPUT)
             self.option_add('*TCombobox*Listbox.foreground', st.TEXT_PRIMARY)
             self.option_add('*TCombobox*Listbox.selectBackground', st.ACCENT)
             
+=======
+            # 2. Configuración de Comboboxes (Estilo oscuro suave)
+            self.option_add('*TCombobox*Listbox.background', st.BG_INPUT)
+            self.option_add('*TCombobox*Listbox.foreground', 'white')
+            self.option_add('*TCombobox*Listbox.selectBackground', st.ACCENT)
+            
+            # --- Sistema de Pestañas Principal ---
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
             self.notebook = tb.Notebook(self, bootstyle="primary")
             self.notebook.pack(pady=(20, 0), padx=0, fill="both", expand=True)
             
@@ -135,11 +149,19 @@ class App(tb.Window):
             os.execl(sys.executable, sys.executable, *sys.argv)
 
         for nivel in st.NIVELES_FUENTE.keys():
+<<<<<<< HEAD
             btn = tb.Button(ventana_cfg, text=nivel, command=lambda n=nivel: cambiar(n), bootstyle="primary")
             btn.pack(fill="x", padx=50, pady=8)
 
         tk.Frame(ventana_cfg, height=2, bg=st.BG_CARD).pack(fill="x", pady=20)
         btn_restart = tb.Button(ventana_cfg, text="🔄 REINICIAR APLICACIÓN", command=reiniciar_programa, bootstyle="primary")
+=======
+            btn = tb.Button(ventana_cfg, text=nivel, command=lambda n=nivel: cambiar(n), bootstyle="secondary")
+            btn.pack(fill="x", padx=50, pady=8)
+
+        tk.Frame(ventana_cfg, height=2, bg=st.BG_CARD).pack(fill="x", pady=20)
+        btn_restart = tb.Button(ventana_cfg, text="🔄 REINICIAR APLICACIÓN", command=reiniciar_programa, bootstyle="warning")
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
         btn_restart.pack(fill="x", padx=50, pady=(0, 20))
 
     def agregar_pestana(self, titulo_completo, icon_name, modulo):

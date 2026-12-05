@@ -137,7 +137,11 @@ def actualizar_total_visual():
         label_total.config(text="TOTAL: $ -", fg=st.ACCENT)
         label_subtotal_carrito.config(text="SUBTOTAL CARRITO: $ 0.00")
     else:
+<<<<<<< HEAD
         label_total.config(text=f"TOTAL: $ {total_final:.2f}", fg=st.ACCENT)
+=======
+        label_total.config(text=f"TOTAL: $ {total_final:.2f}", fg="darkgreen")
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
         label_subtotal_carrito.config(text=f"SUBTOTAL CARRITO: $ {total_sin_descuento:.2f}")
 
     if tabla.exists("total_row"):

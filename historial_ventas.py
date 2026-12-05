@@ -230,6 +230,7 @@ def montar_interfaz(parent):
     frame_botones = tk.Frame(ventana, bg=st.BG_MAIN)
     frame_botones.pack(pady=15)
 
+<<<<<<< HEAD
     btn_refrescar = tb.Button(frame_botones, text="🔄 Actualizar Lista", command=cargar_historial, bootstyle="primary")
     btn_refrescar.pack(side=tk.LEFT, padx=10)
 
@@ -237,6 +238,15 @@ def montar_interfaz(parent):
     btn_imprimir.pack(side=tk.LEFT, padx=10)
 
     btn_eliminar = tb.Button(frame_botones, text="🗑️ ELIMINAR VENTA", command=eliminar_venta, bootstyle="primary")
+=======
+    btn_refrescar = tb.Button(frame_botones, text="🔄 Actualizar Lista", command=cargar_historial, bootstyle="info")
+    btn_refrescar.pack(side=tk.LEFT, padx=10)
+
+    btn_imprimir = tb.Button(frame_botones, text="🖨️ VER TICKET", command=reimprimir_seleccionado, bootstyle="success")
+    btn_imprimir.pack(side=tk.LEFT, padx=10)
+
+    btn_eliminar = tb.Button(frame_botones, text="🗑️ ELIMINAR VENTA", command=eliminar_venta, bootstyle="danger-outline")
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
     btn_eliminar.pack(side=tk.LEFT, padx=10)
 
     cargar_historial()

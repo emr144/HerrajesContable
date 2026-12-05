@@ -515,7 +515,11 @@ def montar_interfaz(parent):
     lbl_prov_estatico.grid(row=0, column=0, columnspan=2, padx=15)
 
     # Botón de Búsqueda Avanzada (Estilo Ventas)
+<<<<<<< HEAD
     tb.Button(f_top_gen, text="🔍 BUSCAR AVANZADO", command=abrir_buscador_productos_pedido, bootstyle="primary").grid(row=0, column=2, padx=5)
+=======
+    tb.Button(f_top_gen, text="🔍 BUSCAR AVANZADO", command=abrir_buscador_productos_pedido, bootstyle="info-outline").grid(row=0, column=2, padx=5)
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
 
     # Buscador de productos
     tk.Label(f_top_gen, text="CÓDIGO/DESC:", bg=st.BG_CARD, fg="white", font=st.FONT_LABEL).grid(row=0, column=3, padx=5)
@@ -537,7 +541,11 @@ def montar_interfaz(parent):
     combo_unid_gen.set("Unidad")
     combo_unid_gen.grid(row=0, column=9, padx=5)
 
+<<<<<<< HEAD
     tb.Button(f_top_gen, text="➕", command=agregar_item_a_pedido, bootstyle="primary").grid(row=0, column=10, padx=5)
+=======
+    tb.Button(f_top_gen, text="➕", command=agregar_item_a_pedido, bootstyle="success").grid(row=0, column=10, padx=5)
+>>>>>>> 5624bafd76b7a2dbd826bb79ea62adb8f35b241e
 
     cols_n = ("cod", "desc", "cant", "unid", "mod", "del")
     tabla_items_nuevo = ttk.Treeview(frame_edicion, columns=cols_n, show="headings")
