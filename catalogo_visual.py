@@ -6,6 +6,7 @@ import sqlite3 # Import sqlite3
 from PIL import Image, ImageTk # Keep PIL imports
 import styles as st # Importamos los estilos
 import database # Importamos para obtener la ruta
+import precios_compartidos
 
 # --- Funciones Auxiliares para Normalización de Búsqueda ---
 def _normalize_string_for_sql_search(column_name):
@@ -35,6 +36,7 @@ def obtener_productos(filtro=""):
     """Consulta la DB buscando por código o descripción.
     Búsqueda flexible: encuentra palabras en cualquier orden.
     """
+    precios_compartidos.sincronizar_catalogo()
     conexion = database.conectar()
     if not conexion: return []
     cursor = conexion.cursor()
@@ -72,7 +74,11 @@ def actualizar_sugerencias(event=None):
         lista_sugerencias.place_forget()
         return
 
-    productos = obtener_productos(texto)
+    try:
+        productos = obtener_productos(texto)
+    except Exception:
+        label_precio.config(text="Precios compartidos no disponibles")
+        return
     
     if productos:
         for p in productos:
@@ -103,6 +109,15 @@ def seleccionar_producto(event=None):
 
 def mostrar_detalle(codigo_buscado=None, producto_id=None):
     """Muestra la info y la foto en tamaño grande"""
+    try:
+        precios_compartidos.sincronizar_catalogo()
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudieron actualizar los precios compartidos.\n\n{e}",
+        )
+        return
+
     conexion = database.conectar()
     if not conexion: return # No need to import sqlite3 here, database.py handles it
     cursor = conexion.cursor()

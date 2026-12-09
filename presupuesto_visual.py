@@ -5,6 +5,7 @@ from datetime import datetime
 from fpdf import FPDF
 import styles as st # Importamos los estilos
 import database # Importamos para obtener la ruta
+import precios_compartidos
 
 # --- Funciones Auxiliares para Normalización de Búsqueda ---
 def _normalize_string_for_sql_search(column_name):
@@ -44,14 +45,22 @@ total_sin_descuento = 0.0
 combo_lista_precios = None
 lista_proveedores_cache = []
 tabla_busqueda = None
+tabla = None
+chk_tarjeta = None
 label_subtotal_carrito = None
 var_tarjeta = None
 producto_id_seleccionado = None
 codigo_seleccionado = ""
+label_feedback_p2 = None
 desc_seleccionada = None
 ent_custom_desc = None
 ent_custom_precio = None
 ent_custom_cantidad = None
+porcentajes_compartidos = {
+    "particular_1": 0.15,
+    "particular_2": 0.30,
+    "recargo_tarjeta": 0.10,
+}
 
 CODIGO_PRODUCTO_PERSONALIZADO = "XX-XXX"
 
@@ -77,6 +86,7 @@ def obtener_proveedores_lista():
 
 def buscar_productos_db(termino="", filtro_proveedor=None, filtro_codigo=""):
     """Busca productos con lógica flexible: palabras en cualquier orden."""
+    precios_compartidos.sincronizar_catalogo()
     conexion = database.conectar()
     cursor = conexion.cursor()
     
@@ -118,19 +128,67 @@ def buscar_productos_db(termino="", filtro_proveedor=None, filtro_codigo=""):
 def obtener_multiplicador_precio():
     """Devuelve el factor de multiplicación según la lista seleccionada"""
     if not combo_lista_precios: return 1.0
-    seleccion = combo_lista_precios.get()
-    
-    if "15%" in seleccion:
-        return 1.15
-    elif "30%" in seleccion:
-        return 1.30
-    else:
-        return 1.0
+    return precios_compartidos.multiplicador_lista(
+        combo_lista_precios.current(), porcentajes_compartidos
+    )
+
+
+def recargar_configuracion_compartida(recalcular=True):
+    global porcentajes_compartidos
+    settings = precios_compartidos.obtener_configuracion()
+    porcentajes_compartidos = settings
+    if combo_lista_precios:
+        indice = combo_lista_precios.current()
+        opciones = [
+            "Profesional",
+            f"Particular {settings['particular_1'] * 100:g}%",
+            f"Particular {settings['particular_2'] * 100:g}%",
+        ]
+        combo_lista_precios.configure(values=opciones)
+        combo_lista_precios.current(indice if indice in (0, 1, 2) else 1)
+    if "chk_tarjeta" in globals() and chk_tarjeta:
+        chk_tarjeta.config(
+            text=f"TARJETA (+{settings['recargo_tarjeta'] * 100:g}%)"
+        )
+    if tabla_busqueda:
+        tabla_busqueda.heading("precio_15", text=f"P. PART. {settings['particular_1'] * 100:g}%")
+        tabla_busqueda.heading("precio_30", text=f"P. PART. {settings['particular_2'] * 100:g}%")
+    if recalcular and carrito and tabla:
+        recalcular_carrito()
+    return settings
+
+
+def actualizar_lista_seleccionada(event=None):
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudieron actualizar los porcentajes compartidos.\n\n{e}",
+        )
+        return
+    recalcular_carrito()
+
+
+def actualizar_estado_tarjeta():
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudo actualizar el recargo compartido.\n\n{e}",
+        )
+        return
+    actualizar_total_visual()
+
 
 def actualizar_total_visual():
     global total_sin_descuento
     
-    multiplicador_tarjeta = 1.10 if var_tarjeta.get() else 1.0
+    multiplicador_tarjeta = (
+        1.0 + porcentajes_compartidos["recargo_tarjeta"]
+        if var_tarjeta.get() else 1.0
+    )
     total_final = round(total_sin_descuento * multiplicador_tarjeta, 2)
     
     if total_sin_descuento <= 0:
@@ -204,6 +262,13 @@ def agregar_producto(event=None):
         return
 
     if cantidad <= 0: return
+
+    try:
+        precios_compartidos.sincronizar_catalogo()
+        recargar_configuracion_compartida(recalcular=False)
+    except Exception as e:
+        messagebox.showerror("Supabase no disponible", f"No se pudieron actualizar los precios.\n\n{e}")
+        return
 
     conexion = database.conectar()
     cursor = conexion.cursor()
@@ -462,11 +527,23 @@ def guardar_presupuesto(imprimir=False):
     if not carrito: 
         messagebox.showwarning("Atención", "El carrito está vacío.")
         return
+
+    try:
+        precios_compartidos.sincronizar_catalogo()
+        recargar_configuracion_compartida(recalcular=True)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se puede guardar una venta con precios desactualizados.\n\n{e}",
+        )
+        return
     
     total_final = round(total_sin_descuento, 2)
     
     if var_tarjeta.get():
-        total_final = round(total_final * 1.10, 2)
+        total_final = round(
+            total_final * (1.0 + porcentajes_compartidos["recargo_tarjeta"]), 2
+        )
 
     try:
         nombre_cliente = combo_cliente.get().strip() or "Consumidor Final"
@@ -533,17 +610,32 @@ def limpiar_busqueda():
     buscar_p2()
 
 def buscar_p2(_=None):
+    global producto_id_seleccionado
     for row in tabla_busqueda.get_children(): 
         tabla_busqueda.delete(row)
     
     prov = None if combo_p2_prov.get() == "TODOS" else combo_p2_prov.get()
-    res = buscar_productos_db(termino=ent_p2_desc.get(), filtro_proveedor=prov, filtro_codigo=ent_p2_cod.get())
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+        res = buscar_productos_db(
+            termino=ent_p2_desc.get(),
+            filtro_proveedor=prov,
+            filtro_codigo=ent_p2_cod.get(),
+        )
+    except Exception as e:
+        producto_id_seleccionado = None
+        label_feedback_p2.config(
+            text=f"Sin conexión a Supabase; no se muestran precios desactualizados. {e}",
+            fg=st.RED_ERROR,
+        )
+        return
+    label_feedback_p2.config(text="", fg=st.TEXT_SECONDARY)
     
     for r in res:
         p_id, cod, desc, prov_nom, costo, coef, iva, desc_g, inc_g = r
         precio_prof = costo * (1 - (desc_g or 0)) * (1 + (inc_g or 0)) * coef * (1 + iva)
-        precio_15 = precio_prof * 1.15
-        precio_30 = precio_prof * 1.30
+        precio_15 = precio_prof * (1 + porcentajes_compartidos["particular_1"])
+        precio_30 = precio_prof * (1 + porcentajes_compartidos["particular_2"])
         tabla_busqueda.insert("", "end", iid=p_id, values=(cod, desc, prov_nom, f"$ {precio_prof:.2f}", f"$ {precio_15:.2f}", f"$ {precio_30:.2f}"))
 
 def seleccionar_p2(event=None):
@@ -570,12 +662,27 @@ def filtrar_provs_p2(event):
 
 class PricePercentDialog(simpledialog.Dialog):
     """Diálogo para seleccionar porcentaje de ganancia por ítem.
-    Opciones: 'Global' (usar lista global), porcentajes fijos (0%, 15%, 30%) o personalizado (ingresar %).
+    Opciones: lista global, porcentajes compartidos o porcentaje personalizado.
     Devuelve (mode, percent) donde mode es 'global' o 'fixed' y percent es decimal (ej. 0.15) cuando corresponde.
     """
     def __init__(self, parent, current_mode='global', current_percent=None):
-        self.current_mode = current_mode
         self.current_percent = current_percent
+        self.settings = porcentajes_compartidos.copy()
+        self.current_mode = current_mode
+        if current_mode == "fixed":
+            fixed_options = {
+                "fixed_0": 0.0,
+                "fixed_1": self.settings["particular_1"],
+                "fixed_2": self.settings["particular_2"],
+            }
+            self.current_mode = next(
+                (
+                    option for option, percent in fixed_options.items()
+                    if current_percent is not None
+                    and abs(float(current_percent) - percent) < 0.000001
+                ),
+                "custom",
+            )
         self.result = None
         super().__init__(parent, title="Porcentaje de ganancia por ítem")
 
@@ -586,8 +693,8 @@ class PricePercentDialog(simpledialog.Dialog):
         opciones = [
             ('Usar lista global', 'global'),
             ('Profesional (0%)', 'fixed_0'),
-            ('Particular 15%', 'fixed_15'),
-            ('Particular 30%', 'fixed_30'),
+            (f"Particular {self.settings['particular_1'] * 100:g}%", 'fixed_1'),
+            (f"Particular {self.settings['particular_2'] * 100:g}%", 'fixed_2'),
             ('Personalizado %', 'custom')
         ]
 
@@ -615,10 +722,12 @@ class PricePercentDialog(simpledialog.Dialog):
             self.result = ('global', None)
             return
         if mode.startswith('fixed_'):
-            try:
-                pct = float(mode.split('_')[1]) / 100.0
-            except Exception:
-                pct = 0.0
+            fixed_values = {
+                "fixed_0": 0.0,
+                "fixed_1": self.settings["particular_1"],
+                "fixed_2": self.settings["particular_2"],
+            }
+            pct = fixed_values[mode]
             self.result = ('fixed', pct)
             return
         # custom
@@ -645,7 +754,12 @@ def on_tabla_click(event):
         # Abrir diálogo de porcentaje
         cur_mode = item.get('markup_mode', 'global')
         cur_pct = item.get('markup_percent', None)
-        d = PricePercentDialog(tabla, current_mode=cur_mode, current_percent=cur_pct)
+        try:
+            recargar_configuracion_compartida(recalcular=False)
+            d = PricePercentDialog(tabla, current_mode=cur_mode, current_percent=cur_pct)
+        except Exception as e:
+            messagebox.showerror("Supabase no disponible", f"No se pudieron cargar los porcentajes compartidos.\n\n{e}")
+            return
         if d.result:
             mode_sel, pct = d.result
             if mode_sel == 'global':
@@ -671,7 +785,7 @@ def on_tabla_click(event):
 
 # --- INTERFAZ ---
 def montar_interfaz(parent):
-    global combo_cliente, entrada_cantidad, tabla, label_total, combo_lista_precios, label_prod_sel, var_tarjeta, label_subtotal_carrito
+    global combo_cliente, entrada_cantidad, tabla, label_total, combo_lista_precios, label_prod_sel, var_tarjeta, label_subtotal_carrito, chk_tarjeta, label_feedback_p2
     global tabla_busqueda, ent_p2_cod, ent_p2_desc, combo_p2_prov
     global ent_custom_desc, ent_custom_precio, ent_custom_cantidad
     
@@ -689,15 +803,24 @@ def montar_interfaz(parent):
     combo_cliente.pack(side=tk.LEFT, padx=5)
 
     tk.Label(f_header, text="LISTA:", font=st.FONT_LABEL, bg=st.BG_CARD, fg=st.TEXT_SECONDARY).pack(side=tk.LEFT, padx=(20, 5))
-    combo_lista_precios = ttk.Combobox(f_header, values=["Profesional", "Particular 15%", "Particular 30%"], state="readonly", font=st.FONT_INPUT, width=15)
-    combo_lista_precios.set("Particular 15%")
+    combo_lista_precios = ttk.Combobox(f_header, values=["Profesional"], state="readonly", font=st.FONT_INPUT, width=15)
+    combo_lista_precios.current(0)
     combo_lista_precios.pack(side=tk.LEFT, padx=5)
-    combo_lista_precios.bind("<<ComboboxSelected>>", recalcular_carrito)
+    combo_lista_precios.bind("<<ComboboxSelected>>", actualizar_lista_seleccionada)
 
-    chk_tarjeta = tk.Checkbutton(f_header, text="TARJETA (+10%)", variable=var_tarjeta, 
-                                 command=actualizar_total_visual, bg=st.BG_CARD, fg=st.ACCENT, 
+    chk_tarjeta = tk.Checkbutton(f_header, text="TARJETA", variable=var_tarjeta,
+                                 command=actualizar_estado_tarjeta, bg=st.BG_CARD, fg=st.ACCENT,
                                  selectcolor=st.BG_MAIN, font=st.FONT_LABEL, activebackground=st.BG_CARD)
     chk_tarjeta.pack(side=tk.LEFT, padx=20)
+
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+        combo_lista_precios.current(1)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudieron cargar las listas y porcentajes compartidos.\n\n{e}",
+        )
 
     # BOTONES DE ACCIÓN RÁPIDA
     f_acciones_header = tk.Frame(f_header, bg=st.BG_CARD)
@@ -733,16 +856,21 @@ def montar_interfaz(parent):
     combo_p2_prov.bind("<<ComboboxSelected>>", buscar_p2)
     combo_p2_prov.bind("<KeyRelease>", filtrar_provs_p2)
     tk.Button(f_busqueda, text="🧹", command=limpiar_busqueda, **st.estilo_boton(st.BG_CARD)).grid(row=0, column=6, padx=5)
+    label_feedback_p2 = tk.Label(
+        f_busqueda, text="", font=st.FONT_NORMAL,
+        bg=st.BG_MAIN, fg=st.TEXT_SECONDARY, anchor="w",
+    )
+    label_feedback_p2.grid(row=1, column=0, columnspan=7, sticky="ew", padx=5)
 
-    # TABLA BÚSQUEDA (ahora muestra 3 precios: Profesional, +15% y +30%)
+    # La tabla muestra los precios calculados con los porcentajes compartidos.
     cols_b = ("cod", "desc", "prov", "precio_prof", "precio_15", "precio_30")
     tabla_busqueda = ttk.Treeview(ventana, columns=cols_b, show="headings", height=5)
     tabla_busqueda.heading("cod", text="CÓDIGO")
     tabla_busqueda.heading("desc", text="DESCRIPCIÓN")
     tabla_busqueda.heading("prov", text="PROVEEDOR")
     tabla_busqueda.heading("precio_prof", text="P. PROFESIONAL")
-    tabla_busqueda.heading("precio_15", text="P. PART. 15%")
-    tabla_busqueda.heading("precio_30", text="P. PART. 30%")
+    tabla_busqueda.heading("precio_15", text="P. PARTICULAR")
+    tabla_busqueda.heading("precio_30", text="P. PARTICULAR")
     # Ajustes de ancho y comportamiento de estiramiento (proporciones solicitadas)
     tabla_busqueda.column("cod", width=140, minwidth=100, stretch=False)
     tabla_busqueda.column("desc", width=320, minwidth=220, stretch=True)
@@ -833,6 +961,14 @@ def montar_interfaz(parent):
     tk.Button(f_acciones_finales, text="❌ CANCELAR TODO", command=cancelar_venta, **st.estilo_boton(st.RED_ERROR)).pack(side=tk.RIGHT, padx=5)
     tk.Button(f_acciones_finales, text="💾 GUARDAR VENTA", command=lambda: guardar_presupuesto(False), **st.estilo_boton(st.ACCENT)).pack(side=tk.RIGHT, padx=5)
     tk.Button(f_acciones_finales, text="💾🖨️ GUARDAR E IMPRIMIR", command=lambda: guardar_presupuesto(True), **st.estilo_boton()).pack(side=tk.RIGHT, padx=5)
+
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudieron cargar los porcentajes compartidos.\n\n{e}",
+        )
 
     return ventana
 

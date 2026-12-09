@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import styles as st
 import database # Importamos para obtener la ruta
+import precios_compartidos
 
 # --- Funciones Auxiliares para Normalización de Búsqueda ---
 def _normalize_string_for_sql_search(column_name):
@@ -33,6 +34,14 @@ def cargar_proveedores(filtro=""):
     """Carga los proveedores en la tabla, aplicando un filtro si se provee."""
     for row in tabla.get_children():
         tabla.delete(row)
+
+    try:
+        precios_compartidos.sincronizar_catalogo()
+    except Exception:
+        label_contador.config(text="Proveedores compartidos no disponibles", fg=st.RED_ERROR)
+        return
+
+    label_contador.config(fg=st.ACCENT)
     conexion = database.conectar()
     cursor = conexion.cursor()
     # Consultamos proveedores y verificamos si tienen productos (lista cargada)
@@ -85,20 +94,19 @@ def guardar_proveedor():
 
     contacto = ent_contacto.get().strip()
 
-    conexion = database.conectar()
-    cursor = conexion.cursor()
-    
-    if proveedor_seleccionado_id:
-        cursor.execute("UPDATE proveedores SET nombre=?, contacto=? WHERE id=?", 
-                       (nombre, contacto, proveedor_seleccionado_id))
-        mensaje = "Proveedor actualizado correctamente."
-    else:
-        cursor.execute("INSERT INTO proveedores (nombre, contacto) VALUES (?, ?)", 
-                       (nombre, contacto))
-        mensaje = "Proveedor guardado correctamente."
-        
-    conexion.commit()
-    conexion.close()
+    try:
+        if proveedor_seleccionado_id:
+            precios_compartidos.actualizar_proveedor(
+                proveedor_seleccionado_id, nombre, contacto
+            )
+            mensaje = "Proveedor actualizado en Supabase para todas las PCs."
+        else:
+            precios_compartidos.crear_proveedor(nombre, contacto)
+            mensaje = "Proveedor guardado en Supabase para todas las PCs."
+    except Exception as e:
+        messagebox.showerror("Error", f"No se pudo guardar el proveedor compartido.\n\n{e}")
+        return
+
     messagebox.showinfo("Éxito", mensaje)
     limpiar_formulario()
     cargar_proveedores(ent_buscar.get())
@@ -107,6 +115,12 @@ def cargar_datos_para_editar(item_id):
     """Carga los datos de un proveedor en el formulario para su edición."""
     global proveedor_seleccionado_id
     
+    try:
+        precios_compartidos.sincronizar_catalogo()
+    except Exception as e:
+        messagebox.showerror("Supabase no disponible", f"No se pudieron cargar los datos compartidos.\n\n{e}")
+        return
+
     conexion = database.conectar()
     cursor = conexion.cursor()
     cursor.execute("SELECT id, nombre, contacto FROM proveedores WHERE id=?", (item_id,))
@@ -126,18 +140,14 @@ def cargar_datos_para_editar(item_id):
 def eliminar_proveedor_por_id(proveedor_id, nombre):
     """Elimina un proveedor, con control de integridad referencial."""
     msg = (f"¿Eliminar al proveedor '{nombre}'?\n\n"
-           "ADVERTENCIA: Esta acción no se puede deshacer.")
+           "Sus productos quedarán sin proveedor y el cambio podrá revertirse desde el historial de precios.")
     if messagebox.askyesno("Confirmar Eliminación", msg):
         try:
-            conexion = database.conectar()
-            cursor = conexion.cursor()
-            cursor.execute("DELETE FROM proveedores WHERE id = ?", (proveedor_id,))
-            conexion.commit()
-            conexion.close()
+            precios_compartidos.eliminar_proveedor(proveedor_id)
             cargar_proveedores(ent_buscar.get())
             limpiar_formulario(deseleccionar=True)
         except Exception as e:
-            messagebox.showerror("Error", f"No se pudo eliminar el proveedor.\n\nEs probable que tenga productos asociados. Debe eliminarlos o reasignarlos primero.\n\nDetalle: {e}")
+            messagebox.showerror("Error", f"No se pudo eliminar el proveedor compartido.\n\nDetalle: {e}")
 
 def on_tabla_click(event):
     """Manejador de clics en la tabla para disparar acciones de editar o eliminar."""

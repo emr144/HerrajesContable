@@ -4,7 +4,22 @@ import os
 from datetime import datetime
 import styles as st 
 import database 
+import precios_compartidos
 import ttkbootstrap as tb
+
+_last_price_sync_error = None
+
+
+def _notificar_error_precios(error):
+    global _last_price_sync_error
+    texto = str(error)
+    if texto != _last_price_sync_error:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudieron actualizar los precios compartidos.\n\n{texto}",
+        )
+    _last_price_sync_error = texto
+
 
 # --- Funciones Auxiliares para Normalización de Búsqueda ---
 def _normalize_string_for_sql_search(column_name):
@@ -69,6 +84,9 @@ def buscar_productos_para_pedido(termino="", proveedor_nombre=None):
     """Busca productos por descripción o código para el autocompletado de pedidos.
     Búsqueda flexible: encuentra palabras en cualquier orden.
     """
+    global _last_price_sync_error
+    precios_compartidos.sincronizar_catalogo()
+    _last_price_sync_error = None
     conexion = database.conectar()
     cursor = None
     if not conexion: return []
@@ -317,7 +335,11 @@ def abrir_buscador_productos_pedido():
         for row in t_busca.get_children(): t_busca.delete(row)
         # Combinamos los términos de búsqueda si el usuario escribe en ambos campos
         termino = f"{e_cod.get()} {e_desc.get()}".strip()
-        res = buscar_productos_para_pedido(termino, prov_actual)
+        try:
+            res = buscar_productos_para_pedido(termino, prov_actual)
+        except Exception as e:
+            _notificar_error_precios(e)
+            return
         for r in res: 
             # r: (id, cod, desc, prov, costo, coef, iva, desc_g, inc_g)
             costo, coef, iva, desc_g, inc_g = r[4], r[5], r[6], r[7], r[8]
@@ -440,7 +462,11 @@ def actualizar_sugerencias_prod(event=None):
     proveedor_actual = var_prov_pedido.get()
     if not proveedor_actual: return
 
-    productos = buscar_productos_para_pedido(texto, proveedor_actual)
+    try:
+        productos = buscar_productos_para_pedido(texto, proveedor_actual)
+    except Exception as e:
+        _notificar_error_precios(e)
+        return
     if productos:
         for p in productos:
             p_id, cod, desc = p[0], p[1], p[2]

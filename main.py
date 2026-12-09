@@ -1,4 +1,5 @@
 import tkinter as tk
+from tkinter import messagebox
 import os
 import sys
 import traceback
@@ -19,6 +20,7 @@ try:
     import pedidos_fabrica
     import gestion_cuentas_fabrica
     import database
+    import precios_compartidos
     import migraciones # Importar el nuevo módulo de migraciones
 except ImportError as e:
     print(f"❌ Error al importar módulos: {e}")
@@ -164,13 +166,19 @@ class App(tb.Window):
     def _on_tab_changed(self, _):
         try:
             tab_actual = self.notebook.tab(self.notebook.select(), "text")
-            if "PRODUCTOS" in tab_actual: gestion_productos.cargar_productos()
+            if "VENTA" in tab_actual:
+                presupuesto_visual.recargar_configuracion_compartida()
+            elif "PRODUCTOS" in tab_actual: gestion_productos.cargar_productos()
             elif "CLIENTES" in tab_actual: gestion_clientes.cargar_clientes()
             elif "HISTORIAL" in tab_actual: historial_ventas.cargar_historial()
             elif "PROVEEDORES" in tab_actual: gestion_proveedores.cargar_proveedores()
             elif "PEDIDOS" in tab_actual: pedidos_fabrica.cargar_pedidos_pendientes()
-        except: 
-            pass
+        except Exception as e:
+            messagebox.showerror(
+                "Error al actualizar la pantalla",
+                f"No se pudieron cargar los datos compartidos.\n\n{e}",
+                parent=self,
+            )
 
 # --- BLOQUE DE EJECUCIÓN PRINCIPAL ---
 if __name__ == "__main__":
@@ -178,6 +186,14 @@ if __name__ == "__main__":
         print("⚙️ Iniciando conexión con la base de datos local y aplicando migraciones...")
         # 1. Ejecutar todas las migraciones al inicio para asegurar la estructura
         migraciones.ejecutar_todas_las_migraciones()
+        try:
+            precios_compartidos.inicializar()
+        except Exception as e:
+            messagebox.showerror(
+                "Supabase no disponible",
+                f"El catálogo compartido no pudo sincronizarse. Las funciones de precios "
+                f"quedarán bloqueadas hasta recuperar la conexión.\n\n{e}",
+            )
         
         print("🎨 Preparando interfaz gráfica...")
         app = App()

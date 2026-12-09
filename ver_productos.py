@@ -1,8 +1,10 @@
-import sqlite3
+import database
+import precios_compartidos
 
 def ver_productos():
     # 1. Nos conectamos a la base de datos
-    conexion = sqlite3.connect('herrajes.db')
+    precios_compartidos.sincronizar_catalogo()
+    conexion = database.conectar()
     cursor = conexion.cursor()
 
     # 2. Hacemos la consulta agregando 'p.stock'
