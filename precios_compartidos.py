@@ -370,10 +370,12 @@ def sincronizar_catalogo(force=False):
                 f"{column}=excluded.{column}"
                 for column in PRODUCT_COLUMNS if column != "id"
             )
+            # Usar ON CONFLICT con la clave unica que es (proveedor_id, codigo_proveedor)
+            # para evitar duplicate key errors
             local_cursor.executemany(
                 f"INSERT INTO productos ({', '.join(PRODUCT_COLUMNS)}) "
                 f"VALUES ({product_placeholders}) "
-                f"ON CONFLICT(id) DO UPDATE SET {product_updates}",
+                f"ON CONFLICT(proveedor_id, codigo_proveedor) DO UPDATE SET {product_updates}",
                 products,
             )
             local.commit()
