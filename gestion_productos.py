@@ -107,7 +107,7 @@ def cargar_productos():
                pr.descuento_global, pr.incremento_global, pr.fecha_modif_coeficiente
         FROM productos p
         JOIN proveedores pr ON p.proveedor_id = pr.id
-        WHERE 1=1
+        WHERE p.estado = 'ACTIVO'
     """
     params = []
     
@@ -640,7 +640,7 @@ def buscar_productos_para_edicion(termino):
 
     if not cond_parts: return []
     
-    where_clause = " AND ".join(cond_parts)
+    where_clause = " AND ".join(cond_parts) + " AND estado = 'ACTIVO'"
     query = f"SELECT id, codigo_proveedor, descripcion FROM productos WHERE {where_clause} ORDER BY descripcion LIMIT 15"
     
     cursor.execute(query, params)

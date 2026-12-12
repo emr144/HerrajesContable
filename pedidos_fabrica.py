@@ -111,7 +111,7 @@ def buscar_productos_para_pedido(termino="", proveedor_nombre=None):
                    p.costo_base, p.coeficiente_ganancia, p.iva, pr.descuento_global, pr.incremento_global 
             FROM productos p 
             JOIN proveedores pr ON p.proveedor_id = pr.id 
-            WHERE pr.nombre = ? AND {' AND '.join(cond_parts)} 
+            WHERE pr.nombre = ? AND p.estado = 'ACTIVO' AND {' AND '.join(cond_parts)} 
             ORDER BY p.descripcion
         """
         cursor.execute(query, (proveedor_nombre,) + tuple(params))
