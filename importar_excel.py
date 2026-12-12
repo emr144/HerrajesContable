@@ -8,13 +8,36 @@ from database import db
 import database
 import precios_compartidos
 
+def _leer_numero(texto, nombre):
+    """Convierte texto a número aceptando coma decimal, espacios y símbolos % o $."""
+    limpio = texto.strip().replace('%', '').replace('$', '').replace(' ', '').replace(',', '.')
+    try:
+        return float(limpio)
+    except ValueError:
+        raise ValueError(f"{nombre}: '{texto}' no es un número válido.")
+
 def _ejecutar_importacion(proveedor_id, archivo_excel, numero_lista, fecha_lista, descuento_prov=None, incremento_prov=None, margen_defecto=1.6):
     """Lógica de procesamiento de archivo y carga a la nube."""
     if not os.path.exists(archivo_excel):
         return f"❌ ERROR: No se encuentra el archivo '{archivo_excel}'"
 
     try:
-        df = pd.read_excel(archivo_excel)
+        try:
+            df = pd.read_excel(archivo_excel)
+        except PermissionError:
+            # Archivo abierto en Excel o bloqueado: se intenta leer una copia temporal
+            import shutil, tempfile
+            copia = os.path.join(tempfile.gettempdir(), "importar_lista_tmp.xlsx")
+            try:
+                shutil.copyfile(archivo_excel, copia)
+                df = pd.read_excel(copia)
+            except PermissionError:
+                return ("❌ ERROR: Sin permiso para leer el Excel (Errno 13).\n"
+                        "Cerrá el archivo en Excel o copialo a otra carpeta (ej. Escritorio) y volvé a seleccionarlo.")
+            finally:
+                if os.path.exists(copia):
+                    try: os.remove(copia)
+                    except OSError: pass
         df.columns = df.columns.astype(str).str.lower().str.strip()
         
         mapeo = {'código': 'codigo', 'codigo': 'codigo', 'descripción': 'descripcion', 
@@ -109,11 +132,11 @@ def montar_interfaz(parent):
         proveedor_id = ventana.proveedor_map.get(prov)
         
         try:
-            desc = float(entry_desc.get().replace(',','.')) / 100
-            inc = float(entry_inc.get().replace(',','.')) / 100
-            coef = float(entry_coef.get().replace(',','.'))
-        except ValueError:
-            messagebox.showerror("Error", "Los valores numéricos no son válidos.")
+            desc = _leer_numero(entry_desc.get(), "Descuento") / 100
+            inc = _leer_numero(entry_inc.get(), "Incremento") / 100
+            coef = _leer_numero(entry_coef.get(), "Coeficiente")
+        except ValueError as e:
+            messagebox.showerror("Error", str(e))
             return
 
         confirmar = messagebox.askyesno("Confirmar", f"¿Desea actualizar los coeficientes de {prov} y todos sus productos en la nube?")
@@ -162,12 +185,12 @@ def montar_interfaz(parent):
             return
         
         try:
-            f_db = pd.to_datetime(entry_fecha.get(), dayfirst=True).strftime('%Y-%m-%d')
-            d = float(entry_desc.get().replace(',','.')) / 100
-            i = float(entry_inc.get().replace(',','.')) / 100
-            c = float(entry_coef.get().replace(',','.'))
-        except:
-            messagebox.showerror("Error", "Revise los campos numéricos y la fecha.")
+            f_db = pd.to_datetime(entry_fecha.get().strip(), dayfirst=True).strftime('%Y-%m-%d')
+            d = _leer_numero(entry_desc.get(), "Descuento") / 100
+            i = _leer_numero(entry_inc.get(), "Incremento") / 100
+            c = _leer_numero(entry_coef.get(), "Coeficiente")
+        except Exception as e:
+            messagebox.showerror("Error", f"Revise los campos numéricos y la fecha.\n\n{e}")
             return
 
         btn_importar.config(state="disabled", text="Sincronizando...")

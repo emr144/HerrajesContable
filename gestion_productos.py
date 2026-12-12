@@ -150,7 +150,7 @@ def cargar_productos():
         precio_venta = costo * (1 - (desc_g or 0)) * (1 + (inc_g or 0)) * coef * (1 + iva) * multiplicador
         
         # Preparamos los valores para que se vean bien en la tabla (sin columnas de acción)
-        valores_display = (cod, desc, prov, f"$ {costo:.2f}", coef, f"$ {precio_venta:.2f}")
+        valores_display = (cod, desc, prov, coef, f"$ {precio_venta:,.2f}")
         tabla.insert("", "end", values=valores_display, iid=p_id)
 
     label_contador.config(text=f"Total Productos: {len(registros)}")
@@ -808,7 +808,7 @@ def montar_interfaz(parent):
     cargar_proveedores_filtro()
 
     # Eliminamos las columnas de 'editar' y 'eliminar' para ampliar 'descripción'
-    columnas = ("código", "descripción", "proveedor", "costo", "coef", "p_venta")
+    columnas = ("código", "descripción", "proveedor", "coef", "p_venta")
     
     # Frame contenedor para tabla y scrollbar
     frame_tabla = tk.Frame(frame_derecho, bg=st.BG_MAIN)
@@ -832,7 +832,7 @@ def montar_interfaz(parent):
     # Definir los encabezados amigables para que se entienda qué es cada columna
     cabeceras = {
         "código": "CÓDIGO", "descripción": "PRODUCTO",
-        "proveedor": "FÁBRICA", "costo": "COSTO", "coef": "COEF.",
+        "proveedor": "FÁBRICA", "coef": "COEF.",
         "p_venta": "P. VENTA"
     }
     for col in columnas:
@@ -840,11 +840,11 @@ def montar_interfaz(parent):
 
     # Ajuste de anchos de columnas para que la descripción ocupe el espacio disponible
     tabla.column("código", width=120, minwidth=100, stretch=False)
-    tabla.column("descripción", width=320, minwidth=240, stretch=True)
-    tabla.column("proveedor", width=180, minwidth=140, stretch=False)
-    tabla.column("costo", width=110, minwidth=90, anchor="e", stretch=False)
-    tabla.column("coef", width=80, minwidth=70, anchor="center", stretch=False)
-    tabla.column("p_venta", width=110, minwidth=90, anchor="e", stretch=False)
+    tabla.column("descripción", width=300, minwidth=200, stretch=True)
+    tabla.column("proveedor", width=200, minwidth=180, stretch=False)
+    tabla.column("coef", width=110, minwidth=100, anchor="center", stretch=False)
+    # Ancho fijo y suficiente para que el precio nunca se corte ni se solape
+    tabla.column("p_venta", width=300, minwidth=300, anchor="center", stretch=False)
 
     # Ya no manejamos acciones de editar/eliminar por clic en columnas
     tabla.bind("<Button-1>", on_tabla_click)
