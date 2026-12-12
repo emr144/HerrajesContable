@@ -2,6 +2,8 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 import styles as st
 import database # Importamos para obtener la ruta
+import precios_compartidos
+from tkinter import simpledialog
 
 # --- Funciones Auxiliares para Normalización de Búsqueda ---
 def _normalize_string_for_sql_search(column_name):
@@ -22,16 +24,20 @@ def _normalize_string_for_sql_search(column_name):
     return n
 
 def _normalize_python_string_for_search(text):
-    """Normaliza una cadena de Python para comparación, eliminando acentos y caracteres especiales."""
+    """Normaliza una cadena de Python para comparación, eliminando acentos y caracteres especiales.
+    Preserva espacios para mantener tokens separados.
+    """
     if not text: return ""
     text = text.lower()
-    for char in [" ", "-", "_", "/", ".", ",", "(", ")", "[", "]", "*", "+", "|", ":", ";"]:
-        text = text.replace(char, "")
+    # Eliminar símbolos pero preservar espacios
+    for char in ["-", "_", "/", ".", ",", "(", ")", "[", "]", "*", "+", "|", ":", ";"]:
+        text = text.replace(char, " ")
+    # Normalizar tildes y caracteres especiales
     replacements = [('á','a'),('é','e'),('í','i'),('ó','o'),('ú','u'),('ü','u'),('ñ','n'),('ç','c')]
     for old, new in replacements:
         text = text.replace(old, new)
-    return text
-
+    # Limpiar espacios múltiples
+    return ' '.join(text.split())
 # Variable global para controlar edición
 producto_seleccionado_id = None
 
@@ -46,19 +52,51 @@ ent_buscar_desc = None
 lista_proveedores_cache = []
 
 combo_lista_precios = None
+porcentajes_lista_precios = {}
 
 def obtener_multiplicador_precio():
     """Devuelve el factor de multiplicación según la lista seleccionada"""
     if not combo_lista_precios: return 1.0
-    seleccion = combo_lista_precios.get()
-    if "15%" in seleccion: return 1.15
-    elif "30%" in seleccion: return 1.30
-    return 1.0
+    settings = {
+        "particular_1": porcentajes_lista_precios.get(1, 0.0),
+        "particular_2": porcentajes_lista_precios.get(2, 0.0),
+    }
+    return precios_compartidos.multiplicador_lista(
+        combo_lista_precios.current(), settings
+    )
+
+
+def actualizar_listas_precios():
+    global porcentajes_lista_precios
+    settings = precios_compartidos.obtener_configuracion()
+    porcentajes_lista_precios = {
+        1: settings["particular_1"],
+        2: settings["particular_2"],
+    }
+    if combo_lista_precios:
+        opciones = [
+            "Profesional",
+            f"Particular {settings['particular_1'] * 100:g}%",
+            f"Particular {settings['particular_2'] * 100:g}%",
+        ]
+        seleccion = combo_lista_precios.current()
+        combo_lista_precios.configure(values=opciones)
+        combo_lista_precios.current(seleccion if seleccion in (0, 1, 2) else 0)
+
 
 def cargar_productos():
     """Carga y muestra los productos en la tabla con filtros de proveedor, código y descripción."""
     for row in tabla.get_children():
         tabla.delete(row)
+
+    try:
+        precios_compartidos.sincronizar_catalogo()
+        actualizar_listas_precios()
+    except Exception:
+        label_contador.config(text="Precios compartidos no disponibles", fg=st.RED_ERROR)
+        return
+
+    label_contador.config(fg=st.ACCENT)
     
     conexion = database.conectar()
     cursor = conexion.cursor()
@@ -89,14 +127,16 @@ def cargar_productos():
                 query += f" AND {_normalize_string_for_sql_search('p.codigo_proveedor')} LIKE ?"
                 params.append(f"%{t}%")
             
-    # Filtro por Descripción
+    # Filtro por Descripción (búsqueda flexible: palabras en cualquier orden)
     if ent_buscar_desc:
         desc_f = ent_buscar_desc.get().strip()
         if desc_f:
             tokens = _normalize_python_string_for_search(desc_f).split()
+            # Busca descripciones que contengan TODAS las palabras (en cualquier orden)
             for t in tokens:
-                query += f" AND {_normalize_string_for_sql_search('p.descripcion')} LIKE ?"
-                params.append(f"%{t}%")
+                if t:  # Evitar tokens vacíos
+                    query += f" AND {_normalize_string_for_sql_search('p.descripcion')} LIKE ?"
+                    params.append(f"%{t}%")
         
     query += " ORDER BY p.descripcion ASC"
     cursor.execute(query, params)
@@ -143,14 +183,11 @@ def guardar_producto():
         messagebox.showwarning("Atención", "La descripción no puede estar vacía.")
         return
 
-    conexion = database.conectar()
-    cursor = conexion.cursor()
-    cursor.execute("""
-        UPDATE productos SET descripcion=?, costo_base=?
-        WHERE id=?
-    """, (desc, costo, producto_seleccionado_id))
-    conexion.commit()
-    conexion.close()
+    try:
+        precios_compartidos.actualizar_producto(producto_seleccionado_id, desc, costo)
+    except Exception as e:
+        messagebox.showerror("Error", f"No se pudo guardar el cambio compartido:\n\n{e}")
+        return
     
     messagebox.showinfo("Éxito", "Producto actualizado correctamente.")
     limpiar_formulario()
@@ -160,6 +197,12 @@ def cargar_datos_para_editar(item_id):
     """Carga los datos de un producto en el formulario para su edición."""
     global producto_seleccionado_id
     
+    try:
+        precios_compartidos.sincronizar_catalogo()
+    except Exception as e:
+        messagebox.showerror("Supabase no disponible", f"No se pudieron actualizar los precios compartidos.\n\n{e}")
+        return
+
     conexion = database.conectar()
     cursor = conexion.cursor()
     cursor.execute("SELECT descripcion, costo_base, coeficiente_ganancia FROM productos WHERE id=?", (item_id,))
@@ -179,15 +222,11 @@ def cargar_datos_para_editar(item_id):
     btn_guardar.config(state="normal")
 
 def eliminar_producto_por_id(producto_id, descripcion):
-    """Elimina un único producto, pidiendo confirmación."""
-    msg = f"¿Eliminar el producto '{descripcion}' (ID: {producto_id})?"
-    if messagebox.askyesno("Confirmar Eliminación", msg):
+    """Desactiva un único producto y conserva su historial de reversión."""
+    msg = f"¿Desactivar el producto '{descripcion}' (ID: {producto_id})?"
+    if messagebox.askyesno("Confirmar desactivación", msg):
         try:
-            conexion = database.conectar()
-            cursor = conexion.cursor()
-            cursor.execute("DELETE FROM productos WHERE id = ?", (producto_id,))
-            conexion.commit()
-            conexion.close()
+            precios_compartidos.eliminar_producto(producto_id)
             cargar_productos()
             limpiar_formulario(deseleccionar=True)
         except Exception as e:
@@ -195,6 +234,12 @@ def eliminar_producto_por_id(producto_id, descripcion):
 
 def modificar_coef_por_proveedor_dialogo():
     """Abre un diálogo para cambiar el coeficiente de todos los productos de un proveedor."""
+    try:
+        precios_compartidos.sincronizar_catalogo()
+    except Exception as e:
+        messagebox.showerror("Supabase no disponible", f"No se pudieron cargar los datos compartidos.\n\n{e}")
+        return
+
     dialog = tk.Toplevel(ventana)
     dialog.title("Modificar Coeficiente por Proveedor")
     dialog.geometry("450x400") # Aumentado para dar espacio a los botones
@@ -278,20 +323,9 @@ def modificar_coef_por_proveedor_dialogo():
         
         if messagebox.askyesno("Confirmar Cambio Masivo", msg, parent=dialog):
             try:
-                import importar_excel
-                importar_excel.guardar_snapshot(proveedor_id, f"Coeficiente {nuevo_coef:g} (desde Productos)")
-                conn = database.conectar()
-                cur = conn.cursor()
-                
-                # 1. Actualizar productos
-                cur.execute("UPDATE productos SET coeficiente_ganancia = ? WHERE proveedor_id = ?", (nuevo_coef, proveedor_id))
-                actualizados = cur.rowcount
-                
-                # 2. Actualizar fecha en proveedor
-                cur.execute("UPDATE proveedores SET fecha_modif_coeficiente = CURRENT_DATE WHERE id = ?", (proveedor_id,))
-                
-                conn.commit()
-                conn.close()
+                actualizados = precios_compartidos.actualizar_coeficientes_proveedor(
+                    proveedor_id, nuevo_coef
+                )
                 
                 messagebox.showinfo("Éxito", f"Se actualizaron {actualizados} productos de '{nombre_prov}'.", parent=ventana)
                 dialog.destroy()
@@ -302,15 +336,220 @@ def modificar_coef_por_proveedor_dialogo():
     btn_confirmar = tk.Button(dialog, text="📈 APLICAR CAMBIO", command=confirmar_cambio, **st.estilo_boton(st.ACCENT))
     btn_confirmar.pack(fill="x", pady=(30, 10)) # Más margen superior
 
+
+def editar_porcentajes_compartidos():
+    try:
+        settings = precios_compartidos.obtener_configuracion()
+    except Exception as e:
+        messagebox.showerror("Supabase no disponible", f"No se pudieron cargar los porcentajes compartidos.\n\n{e}")
+        return
+
+    dialog = tk.Toplevel(ventana)
+    dialog.title("Porcentajes compartidos")
+    dialog.resizable(False, False)
+    st.aplicar_estilo_ventana(dialog)
+    frame = tk.Frame(dialog, bg=st.BG_MAIN, padx=20, pady=20)
+    frame.pack(fill="both", expand=True)
+    tk.Label(
+        frame,
+        text="Estos porcentajes se guardan en Supabase y aplican en todas las PCs.",
+        font=st.FONT_NORMAL,
+        bg=st.BG_MAIN,
+        fg=st.TEXT_SECONDARY,
+        wraplength=420,
+    ).pack(anchor="w", pady=(0, 15))
+
+    entries = {}
+    for key, label in (
+        ("particular_1", "Lista Particular 1 (%):"),
+        ("particular_2", "Lista Particular 2 (%):"),
+        ("recargo_tarjeta", "Recargo por tarjeta (%):"),
+    ):
+        row = tk.Frame(frame, bg=st.BG_MAIN)
+        row.pack(fill="x", pady=5)
+        tk.Label(
+            row, text=label, font=st.FONT_LABEL, bg=st.BG_MAIN,
+            fg=st.TEXT_PRIMARY, width=25, anchor="w",
+        ).pack(side="left")
+        entry = tk.Entry(row, **st.estilo_entrada())
+        entry.insert(0, f"{settings[key] * 100:g}")
+        entry.pack(side="left", fill="x", expand=True)
+        entries[key] = entry
+
+    def guardar():
+        try:
+            values = {
+                key: float(entry.get().strip().replace(",", ".")) / 100
+                for key, entry in entries.items()
+            }
+            precios_compartidos.actualizar_configuracion(
+                values["particular_1"],
+                values["particular_2"],
+                values["recargo_tarjeta"],
+            )
+            actualizar_listas_precios()
+            cargar_productos()
+            messagebox.showinfo(
+                "Guardado",
+                "Los porcentajes se actualizaron en Supabase para todas las PCs.",
+                parent=dialog,
+            )
+            dialog.destroy()
+        except ValueError as e:
+            messagebox.showerror("Dato inválido", str(e), parent=dialog)
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudieron guardar los porcentajes.\n\n{e}", parent=dialog)
+
+    tk.Button(
+        frame, text="GUARDAR PORCENTAJES", command=guardar,
+        **st.estilo_boton(st.ACCENT),
+    ).pack(fill="x", pady=(15, 0))
+
+
+def mostrar_historial_precios():
+    dialog = tk.Toplevel(ventana)
+    dialog.title("Historial compartido de precios")
+    dialog.geometry("900x500")
+    st.aplicar_estilo_ventana(dialog)
+    frame = tk.Frame(dialog, bg=st.BG_MAIN, padx=15, pady=15)
+    frame.pack(fill="both", expand=True)
+
+    columns = ("id", "fecha", "tipo", "detalle", "estado")
+    history_table = ttk.Treeview(frame, columns=columns, show="headings")
+    headings = {
+        "id": "ID",
+        "fecha": "FECHA",
+        "tipo": "TIPO",
+        "detalle": "MOVIMIENTO",
+        "estado": "ESTADO",
+    }
+    widths = {"id": 60, "fecha": 150, "tipo": 150, "detalle": 430, "estado": 90}
+    for column in columns:
+        history_table.heading(column, text=headings[column])
+        history_table.column(column, width=widths[column], anchor="w")
+    history_table.pack(fill="both", expand=True)
+    movements = {}
+
+    def recargar_historial():
+        history_table.delete(*history_table.get_children())
+        movements.clear()
+        try:
+            rows = precios_compartidos.obtener_historial()
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudo cargar el historial.\n\n{e}", parent=dialog)
+            return
+        labels = {
+            "product": "Producto",
+            "undo_product": "Reversión de producto",
+            "supplier": "Proveedor / lista",
+            "supplier_coefficients": "Coeficientes",
+            "supplier_percentages": "Porcentajes proveedor",
+            "undo_supplier": "Reversión de proveedor",
+            "undo_supplier_percentages": "Reversión de porcentajes",
+            "settings": "Porcentajes globales",
+            "undo_settings": "Reversión de porcentajes globales",
+        }
+        for movement_id, changed_at, change_type, entity_id, description, undone_at in rows:
+            status = "Deshecho" if undone_at else "Activo"
+            changed_text = changed_at.strftime("%Y-%m-%d %H:%M") if changed_at else ""
+            history_table.insert(
+                "", "end", iid=str(movement_id),
+                values=(
+                    movement_id, changed_text,
+                    labels.get(change_type, change_type), description, status,
+                ),
+            )
+            movements[str(movement_id)] = {
+                "id": movement_id,
+                "undone": undone_at is not None,
+                "description": description,
+            }
+
+    def mostrar_detalle():
+        selection = history_table.selection()
+        if not selection:
+            messagebox.showwarning("Seleccioná un movimiento", "Elegí un movimiento del historial.", parent=dialog)
+            return
+        movement = movements[selection[0]]
+        try:
+            before_state, after_state = precios_compartidos.obtener_detalle_historial(
+                movement["id"]
+            )
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudo cargar el detalle.\n\n{e}", parent=dialog)
+            return
+        detail = tk.Toplevel(dialog)
+        detail.title(f"Movimiento #{movement['id']}")
+        detail.geometry("700x420")
+        st.aplicar_estilo_ventana(detail)
+        text = tk.Text(detail, wrap="word", padx=12, pady=12)
+        text.pack(fill="both", expand=True)
+        text.insert(
+            "end",
+            "VALORES ANTERIORES\n"
+            + precios_compartidos.resumir_estado(before_state)
+            + "\n\nVALORES NUEVOS\n"
+            + precios_compartidos.resumir_estado(after_state),
+        )
+        text.config(state="disabled")
+
+    def deshacer_seleccionado():
+        selection = history_table.selection()
+        if not selection:
+            messagebox.showwarning("Seleccioná un movimiento", "Elegí un movimiento del historial.", parent=dialog)
+            return
+        movement = movements[selection[0]]
+        if movement["undone"]:
+            messagebox.showinfo("Movimiento ya deshecho", "Este movimiento ya fue revertido.", parent=dialog)
+            return
+        if not messagebox.askyesno(
+            "Confirmar reversión",
+            "Se restaurarán los valores anteriores en Supabase para todas las PCs.\n"
+            "Si hubo cambios posteriores sobre el mismo producto/proveedor, también se reemplazarán.\n\n"
+            "¿Continuar?",
+            parent=dialog,
+        ):
+            return
+        try:
+            precios_compartidos.deshacer_movimiento(movement["id"])
+            recargar_historial()
+            cargar_productos()
+            messagebox.showinfo("Revertido", "El cambio fue revertido en Supabase.", parent=dialog)
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudo revertir el movimiento.\n\n{e}", parent=dialog)
+
+    buttons = tk.Frame(frame, bg=st.BG_MAIN)
+    buttons.pack(fill="x", pady=(10, 0))
+    tk.Button(
+        buttons, text="Deshacer movimiento seleccionado",
+        command=deshacer_seleccionado, **st.estilo_boton(st.RED_ERROR),
+    ).pack(side="left")
+    tk.Button(
+        buttons, text="Ver antes/después",
+        command=mostrar_detalle, **st.estilo_boton(),
+    ).pack(side="left", padx=(10, 0))
+    tk.Button(
+        buttons, text="Actualizar",
+        command=recargar_historial, **st.estilo_boton(),
+    ).pack(side="right")
+    recargar_historial()
+
+
 def eliminar_por_proveedor_dialogo():
     """Abre un diálogo para seleccionar un proveedor y borrar todos sus productos."""
+    try:
+        precios_compartidos.sincronizar_catalogo()
+    except Exception as e:
+        messagebox.showerror("Supabase no disponible", f"No se pudieron cargar los datos compartidos.\n\n{e}")
+        return
+
     dialog = tk.Toplevel(ventana)
-    dialog.title("Eliminar Productos por Proveedor") # Título de la ventana
+    dialog.title("Desactivar Productos por Proveedor")
     dialog.geometry("400x250") # Aumentamos la altura para que el botón sea visible
     st.aplicar_estilo_ventana(dialog)
     dialog.config(padx=20, pady=20)
 
-    tk.Label(dialog, text="Seleccione un proveedor para\nborrar TODOS sus productos:", 
+    tk.Label(dialog, text="Seleccione un proveedor para\ndesactivar TODOS sus productos:",
              font=st.FONT_LABEL, bg=st.BG_MAIN, fg=st.TEXT_SECONDARY).pack(pady=10)
 
     # Obtener proveedores
@@ -348,23 +587,26 @@ def eliminar_por_proveedor_dialogo():
         
         msg = (f"¡¡¡ATENCIÓN!!!\n\n"
                f"¿Está 100% seguro de que desea eliminar TODOS los productos del proveedor '{nombre_prov}'?\n\n"
-               "Esta acción es IRREVERSIBLE.")
+               "Se desactivarán en todas las PCs y quedarán disponibles para deshacer desde el historial.")
         
         if messagebox.askyesno("Confirmación Final Requerida", msg, icon='error', parent=dialog):
             try:
-                conn = database.conectar()
-                cur = conn.cursor()
-                cur.execute("DELETE FROM productos WHERE proveedor_id = ?", (proveedor_id,))
-                conn.commit()
-                eliminados = cur.rowcount
-                conn.close()
-                messagebox.showinfo("Éxito", f"Se eliminaron {eliminados} productos de '{nombre_prov}'.", parent=ventana)
+                conexion = database.conectar()
+                cursor = conexion.cursor()
+                cursor.execute(
+                    "SELECT COUNT(*) FROM productos WHERE proveedor_id = ? AND estado = 'ACTIVO'",
+                    (proveedor_id,),
+                )
+                eliminados = cursor.fetchone()[0]
+                conexion.close()
+                precios_compartidos.eliminar_productos_proveedor(proveedor_id)
+                messagebox.showinfo("Éxito", f"Se desactivaron {eliminados} productos de '{nombre_prov}'.", parent=ventana)
                 dialog.destroy()
                 cargar_productos()
             except Exception as e:
-                messagebox.showerror("Error", f"No se pudieron eliminar los productos: {e}", parent=dialog)
+                messagebox.showerror("Error", f"No se pudieron desactivar los productos compartidos: {e}", parent=dialog)
 
-    btn_confirmar = tk.Button(dialog, text="ELIMINAR PRODUCTOS", command=confirmar_borrado, **st.estilo_boton(st.RED_ERROR))
+    btn_confirmar = tk.Button(dialog, text="DESACTIVAR PRODUCTOS", command=confirmar_borrado, **st.estilo_boton(st.RED_ERROR))
     btn_confirmar.pack(fill="x", pady=15)
 
 def on_tabla_click(event):
@@ -377,7 +619,9 @@ def on_tabla_click(event):
 # --- FUNCIONES PARA BUSCADOR EN FORMULARIO DE EDICIÓN ---
 
 def buscar_productos_para_edicion(termino):
-    """Busca productos por descripción o código para el autocompletado de edición."""
+    """Busca productos por descripción o código para el autocompletado de edición.
+    Búsqueda flexible: encuentra palabras en cualquier orden.
+    """
     conn = database.conectar()
     cursor = conn.cursor()
     tokens = _normalize_python_string_for_search(termino).split()
@@ -386,12 +630,19 @@ def buscar_productos_para_edicion(termino):
     norm_desc = _normalize_string_for_sql_search("descripcion")
     norm_cod = _normalize_string_for_sql_search("codigo_proveedor")
     
-    cond_desc = " AND ".join([f"{norm_desc} LIKE ?" for _ in tokens])
-    cond_cod = " AND ".join([f"{norm_cod} LIKE ?" for _ in tokens])
+    # Busca: descripción O código deben contener TODAS las palabras
+    cond_parts = []
+    params = []
+    for t in tokens:
+        if t:
+            cond_parts.append(f"({norm_desc} LIKE ? OR {norm_cod} LIKE ?)")
+            params.extend([f"%{t}%", f"%{t}%"])
 
-    query = f"SELECT id, codigo_proveedor, descripcion FROM productos WHERE (({cond_desc}) OR ({cond_cod})) ORDER BY descripcion LIMIT 15"
+    if not cond_parts: return []
     
-    params = [f"%{t}%" for t in tokens] * 2
+    where_clause = " AND ".join(cond_parts)
+    query = f"SELECT id, codigo_proveedor, descripcion FROM productos WHERE {where_clause} ORDER BY descripcion LIMIT 15"
+    
     cursor.execute(query, params)
     resultados = cursor.fetchall()
     conn.close()
@@ -449,6 +700,7 @@ def montar_interfaz(parent):
 
     frame_izquierdo = tk.Frame(ventana, bg=st.BG_MAIN, width=350); frame_izquierdo.pack(side=tk.LEFT, fill=tk.Y, padx=20, pady=20)
     frame_derecho = tk.Frame(ventana, bg=st.BG_MAIN); frame_derecho.pack(side=tk.RIGHT, fill=tk.BOTH, expand=True, pady=20, padx=(0, 20))
+    frame_derecho.columnconfigure(0, weight=1)
 
     # --- Panel Izquierdo (Formulario y Acciones) ---
     # La lista de sugerencias debe ser hija de 'ventana' para poder flotar sobre todo
@@ -476,11 +728,23 @@ def montar_interfaz(parent):
     tk.Frame(frame_izquierdo, height=2, bg=st.BG_CARD).pack(fill=tk.X, pady=20)
 
     tk.Label(frame_izquierdo, text="ACCIONES MASIVAS", font=st.FONT_TITLE, bg=st.BG_MAIN, fg=st.TEXT_PRIMARY).pack(pady=10, anchor="w")
+    btn_porcentajes = tk.Button(
+        frame_izquierdo, text="⚙️ Porcentajes compartidos",
+        command=editar_porcentajes_compartidos, **st.estilo_boton(),
+    )
+    btn_porcentajes.pack(fill=tk.X, pady=5)
+    btn_historial = tk.Button(
+        frame_izquierdo, text="↩ Historial / deshacer",
+        command=mostrar_historial_precios, **st.estilo_boton(),
+    )
+    btn_historial.pack(fill=tk.X, pady=5)
     btn_eliminar_prov = tk.Button(frame_izquierdo, text="🗑️ Eliminar por Proveedor", command=eliminar_por_proveedor_dialogo, **st.estilo_boton(st.RED_ERROR)); btn_eliminar_prov.pack(fill=tk.X, pady=10)
 
     # --- Panel Derecho (Buscador y Tabla) ---
     frame_filtros = tk.Frame(frame_derecho, bg=st.BG_MAIN)
     frame_filtros.pack(fill=tk.X, pady=(0, 10))
+    for col in (1, 3, 5, 7):
+        frame_filtros.columnconfigure(col, weight=1)
     
     # 1. Filtro Proveedor
     tk.Label(frame_filtros, text="Fábrica:", font=st.FONT_LABEL, bg=st.BG_MAIN, fg="white").grid(row=0, column=0, sticky="w")
@@ -489,10 +753,15 @@ def montar_interfaz(parent):
     
     # 2. Selector de Lista de Precios
     tk.Label(frame_filtros, text="Lista:", font=st.FONT_LABEL, bg=st.BG_MAIN, fg="white").grid(row=0, column=2, sticky="w", padx=(10, 0))
-    combo_lista_precios = ttk.Combobox(frame_filtros, values=["Profesional", "Particular 15%", "Particular 30%"], state="readonly", font=st.FONT_INPUT, width=15)
-    combo_lista_precios.set("Profesional")
+    combo_lista_precios = ttk.Combobox(frame_filtros, values=["Profesional"], state="readonly", font=st.FONT_INPUT, width=15)
+    combo_lista_precios.current(0)
     combo_lista_precios.grid(row=0, column=3, padx=5, sticky="ew")
     combo_lista_precios.bind("<<ComboboxSelected>>", lambda e: cargar_productos())
+
+    try:
+        actualizar_listas_precios()
+    except Exception as e:
+        messagebox.showerror("Supabase no disponible", f"No se pudieron cargar las listas de precios compartidas.\n\n{e}")
     
     # 3. Filtro Código
     tk.Label(frame_filtros, text="Código:", font=st.FONT_LABEL, bg=st.BG_MAIN, fg="white").grid(row=0, column=4, sticky="w", padx=(10, 0))
@@ -544,6 +813,7 @@ def montar_interfaz(parent):
     # Frame contenedor para tabla y scrollbar
     frame_tabla = tk.Frame(frame_derecho, bg=st.BG_MAIN)
     frame_tabla.pack(fill=tk.BOTH, expand=True)
+    frame_tabla.columnconfigure(0, weight=1)
 
     # Agregamos barras de desplazamiento tanto vertical como horizontal
     scroll_v = ttk.Scrollbar(frame_tabla, orient="vertical")
@@ -568,13 +838,13 @@ def montar_interfaz(parent):
     for col in columnas:
         tabla.heading(col, text=cabeceras.get(col, col.upper()))
 
-    # Ajuste de anchos de columnas: todas las columnas menos 'descripción' son 2.5x más anchas
-    tabla.column("código", width=225, minwidth=150, stretch=False)
-    tabla.column("descripción", width=680, minwidth=300, stretch=True) # Más espacio para la descripción
-    tabla.column("proveedor", width=300, minwidth=200, stretch=False)
-    tabla.column("costo", width=200, minwidth=150, anchor="e", stretch=False)
-    tabla.column("coef", width=125, minwidth=100, anchor="center", stretch=False)
-    tabla.column("p_venta", width=275, minwidth=200, anchor="e", stretch=False)
+    # Ajuste de anchos de columnas para que la descripción ocupe el espacio disponible
+    tabla.column("código", width=120, minwidth=100, stretch=False)
+    tabla.column("descripción", width=320, minwidth=240, stretch=True)
+    tabla.column("proveedor", width=180, minwidth=140, stretch=False)
+    tabla.column("costo", width=110, minwidth=90, anchor="e", stretch=False)
+    tabla.column("coef", width=80, minwidth=70, anchor="center", stretch=False)
+    tabla.column("p_venta", width=110, minwidth=90, anchor="e", stretch=False)
 
     # Ya no manejamos acciones de editar/eliminar por clic en columnas
     tabla.bind("<Button-1>", on_tabla_click)

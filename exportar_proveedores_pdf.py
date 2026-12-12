@@ -1,5 +1,6 @@
 import os
 import database
+import precios_compartidos
 from fpdf import FPDF
 from datetime import datetime
 import tkinter as tk
@@ -31,6 +32,7 @@ class ReporteProveedores(FPDF):
 
 def generar_pdf():
     try:
+        precios_compartidos.sincronizar_catalogo()
         conexion = database.conectar()
         cursor = conexion.cursor()
         

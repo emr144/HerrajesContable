@@ -1,4 +1,5 @@
-import sqlite3
+import database
+import precios_compartidos
 
 def nuevo_presupuesto():
     print("\n" + "="*40)
@@ -9,7 +10,8 @@ def nuevo_presupuesto():
     if not cliente:
         cliente = "Consumidor Final"
 
-    conexion = sqlite3.connect('herrajes.db')
+    precios_compartidos.sincronizar_catalogo()
+    conexion = database.conectar()
     cursor = conexion.cursor()
 
     # 1. Creamos la "Cabecera" del presupuesto en la base de datos
@@ -29,15 +31,21 @@ def nuevo_presupuesto():
 
         # Buscamos el producto en la base de datos
         cursor.execute('''
-            SELECT id, descripcion, costo_base, coeficiente_ganancia, iva 
-            FROM productos WHERE codigo_proveedor = ?
+            SELECT p.id, p.descripcion, p.costo_base, p.coeficiente_ganancia, p.iva,
+                   pr.descuento_global, pr.incremento_global
+            FROM productos p
+            JOIN proveedores pr ON p.proveedor_id = pr.id
+            WHERE p.codigo_proveedor = ? AND p.estado = 'ACTIVO'
         ''', (codigo,))
         producto = cursor.fetchone()
 
         if producto:
-            prod_id, desc, costo, coef, iva = producto
+            prod_id, desc, costo, coef, iva, desc_g, inc_g = producto
             # Calculamos el precio de venta
-            precio_unitario = costo * coef * (1 + iva)
+            precio_unitario = (
+                costo * (1 - (desc_g or 0)) * (1 + (inc_g or 0))
+                * coef * (1 + iva)
+            )
             
             print(f"👉 {desc} - Precio unitario: $ {precio_unitario:.2f}")
             

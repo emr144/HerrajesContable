@@ -3,18 +3,19 @@ from tkinter import ttk
 import tkinter.font as tkfont
 import ttkbootstrap as tb
 import os
+import ctypes
 
-# ==========================================
-# PALETA SLATE & EMERALD (Puro Tkinter)
-# ==========================================
-BG_MAIN = "#0F172A"       # Fondo profundo (Slate 900)
-BG_CARD = "#1E293B"       # Contenedores (Slate 800)
-BG_INPUT = "#334155"      # Inputs (Slate 700)
-ACCENT = "#10B981"        # Emerald 500
-TEXT_PRIMARY = "#F8FAFC"  # Slate 50
-TEXT_SECONDARY = "#94A3B8" # Slate 400
-RED_ERROR = "#F43F5E"     # Rose 500
-ORANGE = "#D97706"        # Naranja para avisos/edición
+# Paleta carbón y azul acero compartida por widgets Tk y ttkbootstrap.
+THEME_NAME = "darkly"
+BG_MAIN = "#212121"
+BG_CARD = "#303030"
+BG_INPUT = "#333333"
+TABLE_HEADER = "#1F2B40"
+ACCENT = "#3B5F82"
+TEXT_PRIMARY = "#F5F5F5"
+TEXT_SECONDARY = "#D0D0D0"
+RED_ERROR = ACCENT
+ORANGE = ACCENT
 
 # Medidas predefinidas para la escala de fuente
 NIVELES_FUENTE = {
@@ -27,7 +28,6 @@ NIVELES_FUENTE = {
 }
 
 # Configuración de fuentes
-FONT_SIZE_FACTOR = 1.0
 FONT_INPUT = None
 FONT_LABEL = None
 FONT_NORMAL = None
@@ -47,9 +47,34 @@ def guardar_factor_fuente(factor):
     with open("font_config.txt", "w") as f:
         f.write(str(factor))
 
+
+def detectar_escala_dpi():
+    if os.name != "nt":
+        return 1.0
+    try:
+        user32 = ctypes.windll.user32
+        hdc = user32.GetDC(0)
+        if hdc:
+            dpi_x = ctypes.windll.gdi32.GetDeviceCaps(hdc, 88)
+            dpi_y = ctypes.windll.gdi32.GetDeviceCaps(hdc, 90)
+            user32.ReleaseDC(0, hdc)
+            if dpi_x and dpi_y:
+                return max(dpi_x, dpi_y) / 96.0
+    except Exception:
+        pass
+    return 1.0
+
+
+def calcular_factor_escala_total():
+    base = cargar_factor_fuente()
+    dpi_factor = detectar_escala_dpi()
+    factor_total = base * dpi_factor
+    return max(0.8, min(2.4, factor_total))
+
+
 def actualizar_fuentes():
     global FONT_INPUT, FONT_LABEL, FONT_NORMAL, FONT_TITLE
-    f = cargar_factor_fuente()
+    f = calcular_factor_escala_total()
     try:
         # Usamos objetos Font de tkinter para permitir actualizaciones en tiempo real.
         # Verificamos si ya son objetos Font comparando si tienen el método 'configure'
@@ -71,39 +96,47 @@ def actualizar_fuentes():
         FONT_TITLE = ("Segoe UI", int(16 * f), "bold")
 
 def configurar_estilos_ttk():
-    """Configura ttkbootstrap para un look moderno, curvo y espaciado"""
-    style = tb.Style(theme="darkly")
-    f = cargar_factor_fuente()
+    """Aplica tipografía, espaciado y colores compartidos a los widgets ttk."""
+    style = tb.Style.get_instance() or tb.Style(theme=THEME_NAME)
+    f = calcular_factor_escala_total()
 
-    # 1. Configuración Global para widgets TTK (Etiquetas, Botones TTK, etc.)
     style.configure(".", font=FONT_NORMAL)
-    
-    # 2. Tablas (Treeview): Filas más altas y look minimalista
     style.configure("Treeview", 
                     font=FONT_NORMAL, 
                     rowheight=int(40 * f), 
                     relief="flat",
-                    borderwidth=0)
+                    borderwidth=0,
+                    background=BG_CARD,
+                    fieldbackground=BG_CARD,
+                    foreground=TEXT_PRIMARY)
+    style.map("Treeview",
+              background=[("selected", ACCENT)],
+              foreground=[("selected", TEXT_PRIMARY)])
     style.configure("Treeview.Heading", 
                     font=FONT_LABEL, 
                     padding=[10, 12],
-                    background=BG_CARD)
+                    background=TABLE_HEADER,
+                    foreground=TEXT_PRIMARY)
     
     style.layout("Treeview", [('Treeview.treearea', {'sticky': 'nswe'})])
 
-    # 3. Notebook (Pestañas): Efecto redondeado mediante padding y márgenes
     style.configure("TNotebook", tabmargins=[2, 5, 2, 0], borderwidth=0)
-    
     style.configure("TNotebook.Tab", 
                     font=FONT_LABEL, 
-                    padding=[15, 12], 
-                    width=int(28 / f), 
+                    padding=[max(12, int(15 * f)), max(8, int(12 * f))], 
+                    width=max(90, int(110 * f)), 
                     anchor="center",
                     relief="flat")
 
-    # 4. Botones TTK: Forzamos un aspecto más curvo aumentando el padding interno
-    style.configure("TButton", font=FONT_LABEL, padding=[20, 10])
-    style.configure("Outline.TButton", font=FONT_LABEL, padding=[20, 10])
+    button_padding = [max(16, int(20 * f)), max(8, int(10 * f))]
+    style.configure("primary.TButton",
+                    font=FONT_LABEL,
+                    padding=button_padding,
+                    background=ACCENT,
+                    foreground=TEXT_PRIMARY)
+    style.map("primary.TButton",
+              background=[("disabled", BG_INPUT), ("pressed", "#2D4B68"), ("active", "#456E94")],
+              foreground=[("disabled", TEXT_SECONDARY)])
     
     return style
 
@@ -118,15 +151,15 @@ def estilo_entrada():
         "fg": TEXT_PRIMARY,
         "font": FONT_INPUT,
         "bd": 0,
-        "insertbackground": "white",
+        "insertbackground": TEXT_PRIMARY,
         "highlightthickness": 1,
-        "highlightbackground": "#475569",
+        "highlightbackground": BG_INPUT,
         "highlightcolor": ACCENT,
         "relief": "flat",
         "justify": "center"
     }
 
-def estilo_boton(color=BG_CARD):
+def estilo_boton(color=ACCENT):
     """Estilo moderno y plano para botones de Tkinter en todo el programa"""
     return {
         "bg": color,
@@ -141,10 +174,7 @@ def estilo_boton(color=BG_CARD):
         "relief": "flat"
     }
 
-get_btn_style = estilo_boton # Alias para compatibilidad
-
-def aplicar_hover(widget, color_in=ACCENT, color_out=BG_CARD):
-    pass
+get_btn_style = estilo_boton
 
 def aplicar_estilo_ventana(ventana):
     ventana.configure(bg=BG_MAIN)

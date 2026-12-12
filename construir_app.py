@@ -2,6 +2,14 @@ import os
 import sys
 import shutil
 import subprocess
+import tempfile
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+os.chdir(BASE_DIR)
+
+# Datos del usuario que viven junto al .exe y no deben perderse al reconstruir
+DATOS_USUARIO = ["herrajes.db", "ruta_db.txt", ".env", "font_config.txt"]
+CARPETAS_USUARIO = ["comprobantes", "pedidos_pdf", "presupuestos_pdf", "reportes", "imagenes_productos"]
 
 def crear_acceso_directo(target_exe, icon_path):
     """Crea un acceso directo en el Escritorio automáticamente."""
@@ -24,7 +32,7 @@ def crear_acceso_directo(target_exe, icon_path):
 
 def instalar_dependencia():
     print("⏳ Instalando todas las dependencias (PyInstaller, Pandas, Openpyxl, pywin32)...")
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "pyinstaller", "pywin32", "pandas", "openpyxl", "ttkbootstrap", "fpdf", "pillow"])
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "pyinstaller", "pywin32", "pandas", "openpyxl", "ttkbootstrap", "fpdf", "pillow", "python-dotenv"])
 
 def crear_ejecutable():
     print("\n" + "="*50)
@@ -32,6 +40,19 @@ def crear_ejecutable():
     print("="*50)
 
     # 1. Limpiar construcciones previas
+    # Respaldar datos del usuario que estén dentro de dist antes de limpiar
+    respaldo = os.path.join(tempfile.gettempdir(), "herrajes_respaldo_datos")
+    dist_prev = os.path.join("dist", "HerrajesContable")
+    if os.path.isdir(dist_prev):
+        shutil.rmtree(respaldo, ignore_errors=True)
+        os.makedirs(respaldo, exist_ok=True)
+        for nombre in DATOS_USUARIO + CARPETAS_USUARIO:
+            origen = os.path.join(dist_prev, nombre)
+            if os.path.isdir(origen):
+                shutil.copytree(origen, os.path.join(respaldo, nombre))
+            elif os.path.isfile(origen):
+                shutil.copy2(origen, os.path.join(respaldo, nombre))
+
     if os.path.exists("dist"):
         try:
             shutil.rmtree("dist")
@@ -62,6 +83,10 @@ def crear_ejecutable():
         '--add-data=styles.py;.', # Incluimos estilos
         # Incluir migraciones explícitamente si es necesario, aunque PyInstaller suele detectarlas
         '--hidden-import=migracion_actualizar_listas',
+        '--hidden-import=PIL._tkinter_finder',
+        '--hidden-import=dotenv',
+        '--collect-all=ttkbootstrap',
+        '--collect-submodules=fpdf',
         '--clean'
     ]
 
@@ -82,9 +107,17 @@ def crear_ejecutable():
     dist_folder = os.path.join("dist", "HerrajesContable")
     exe_path = os.path.abspath(os.path.join(dist_folder, "HerrajesContable.exe"))
     
-    if os.path.exists("ruta_db.txt"):
-        shutil.copy2("ruta_db.txt", os.path.join(dist_folder, "ruta_db.txt"))
-        print("☁️ Configuración de Google Drive copiada al ejecutable.")
+    # Restaurar datos respaldados; si no hay, usar los del proyecto
+    for nombre in DATOS_USUARIO + CARPETAS_USUARIO:
+        destino = os.path.join(dist_folder, nombre)
+        for origen in (os.path.join(respaldo, nombre), nombre):
+            if os.path.isdir(origen):
+                shutil.copytree(origen, destino, dirs_exist_ok=True)
+                break
+            if os.path.isfile(origen):
+                shutil.copy2(origen, destino)
+                break
+    print("☁️ Configuración y datos copiados junto al ejecutable.")
 
     # 5. Crear Acceso Directo
     if os.path.exists(exe_path):
@@ -104,6 +137,9 @@ if __name__ == "__main__":
         import pandas
         import openpyxl
         import ttkbootstrap
+        import fpdf
+        import PIL
+        import dotenv
     except ImportError:
         instalar_dependencia()
     

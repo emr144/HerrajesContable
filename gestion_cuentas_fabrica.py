@@ -64,10 +64,10 @@ def montar_interfaz(notebook):
     tk.Label(form, text="Monto $:", fg="white", bg=st.BG_CARD).grid(row=0, column=6, padx=5)
     tk.Entry(form, textvariable=var_monto, width=15, **st.estilo_entrada()).grid(row=0, column=7, padx=5)
     
-    btn_registrar = tb.Button(form, text="REGISTRAR", bootstyle="success")
+    btn_registrar = tb.Button(form, text="REGISTRAR", bootstyle="primary")
     btn_registrar.grid(row=0, column=8, padx=10)
     
-    btn_cancelar = tb.Button(form, text="CANCELAR", bootstyle="danger-outline")
+    btn_cancelar = tb.Button(form, text="CANCELAR", bootstyle="primary")
 
     # --- Tabla Tipo "Libro Mayor" ---
     tree_frame = tk.Frame(frame, bg=st.BG_MAIN)
@@ -95,7 +95,7 @@ def montar_interfaz(notebook):
         var_desc.set("")
         var_fecha.set(datetime.now().strftime("%d-%m-%Y"))
         var_tipo_mov.set("Factura")
-        btn_registrar.config(text="REGISTRAR", bootstyle="success")
+        btn_registrar.config(text="REGISTRAR", bootstyle="primary")
         btn_cancelar.grid_forget()
 
     def calcular_y_mostrar(_=None):
@@ -175,7 +175,7 @@ def montar_interfaz(notebook):
                     except:
                         var_fecha.set(str(f_val))
                 
-                btn_registrar.config(text="💾 GUARDAR CAMBIOS", bootstyle="warning") 
+                btn_registrar.config(text="💾 GUARDAR CAMBIOS", bootstyle="primary")
                 btn_cancelar.grid(row=0, column=9, padx=5)
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo cargar para editar: {e}")

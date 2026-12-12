@@ -1,7 +1,9 @@
 import tkinter as tk
+from tkinter import messagebox
 import os
 import sys
 import traceback
+import ctypes
 from PIL import Image, ImageTk
 import ttkbootstrap as tb
 from ttkbootstrap.constants import *
@@ -18,6 +20,7 @@ try:
     import pedidos_fabrica
     import gestion_cuentas_fabrica
     import database
+    import precios_compartidos
     import migraciones # Importar el nuevo módulo de migraciones
 except ImportError as e:
     print(f"❌ Error al importar módulos: {e}")
@@ -26,8 +29,8 @@ except ImportError as e:
 
 class App(tb.Window):
     def __init__(self):
-        # Inicializar la ventana con el tema oscuro
-        super().__init__(themename="darkly")
+        self._aplicar_dpi_awareness()
+        super().__init__(themename=st.THEME_NAME)
         
         try:
             # 1. Cargar Estética
@@ -36,16 +39,16 @@ class App(tb.Window):
             st.aplicar_estilo_ventana(self)
 
             self.title("Herrajes Contable - Panel de Gestión")
-            self.geometry("1200x800")
+            self.resizable(True, True)
             self.configurar_icono_app()
             self.tab_icons = {}
+            self.after(0, self._ajustar_tamano_ventana)
 
-            # 2. Configuración de Comboboxes (Estilo oscuro suave)
+            # Configurar la lista desplegable nativa del Combobox.
             self.option_add('*TCombobox*Listbox.background', st.BG_INPUT)
-            self.option_add('*TCombobox*Listbox.foreground', 'white')
+            self.option_add('*TCombobox*Listbox.foreground', st.TEXT_PRIMARY)
             self.option_add('*TCombobox*Listbox.selectBackground', st.ACCENT)
             
-            # --- Sistema de Pestañas Principal ---
             self.notebook = tb.Notebook(self, bootstyle="primary")
             self.notebook.pack(pady=(20, 0), padx=0, fill="both", expand=True)
             
@@ -65,6 +68,31 @@ class App(tb.Window):
         except Exception as e:
             print("❌ Error durante la inicialización de la interfaz:")
             traceback.print_exc()
+
+    def _aplicar_dpi_awareness(self):
+        if os.name != "nt":
+            return
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)
+        except Exception:
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:
+                pass
+
+    def _ajustar_tamano_ventana(self):
+        try:
+            self.update_idletasks()
+            ancho_pantalla = self.winfo_screenwidth()
+            alto_pantalla = self.winfo_screenheight()
+            ancho = min(max(1100, int(ancho_pantalla * 0.92)), ancho_pantalla)
+            alto = min(max(720, int(alto_pantalla * 0.92)), alto_pantalla)
+            x = max(0, (ancho_pantalla - ancho) // 2)
+            y = max(0, (alto_pantalla - alto) // 2)
+            self.geometry(f"{ancho}x{alto}+{x}+{y}")
+            self.minsize(1000, 700)
+        except Exception:
+            pass
 
     def configurar_icono_app(self):
         try:
@@ -109,11 +137,11 @@ class App(tb.Window):
             os.execl(sys.executable, sys.executable, *sys.argv)
 
         for nivel in st.NIVELES_FUENTE.keys():
-            btn = tb.Button(ventana_cfg, text=nivel, command=lambda n=nivel: cambiar(n), bootstyle="secondary")
+            btn = tb.Button(ventana_cfg, text=nivel, command=lambda n=nivel: cambiar(n), bootstyle="primary")
             btn.pack(fill="x", padx=50, pady=8)
 
         tk.Frame(ventana_cfg, height=2, bg=st.BG_CARD).pack(fill="x", pady=20)
-        btn_restart = tb.Button(ventana_cfg, text="🔄 REINICIAR APLICACIÓN", command=reiniciar_programa, bootstyle="warning")
+        btn_restart = tb.Button(ventana_cfg, text="🔄 REINICIAR APLICACIÓN", command=reiniciar_programa, bootstyle="primary")
         btn_restart.pack(fill="x", padx=50, pady=(0, 20))
 
     def agregar_pestana(self, titulo_completo, icon_name, modulo):
@@ -138,13 +166,19 @@ class App(tb.Window):
     def _on_tab_changed(self, _):
         try:
             tab_actual = self.notebook.tab(self.notebook.select(), "text")
-            if "PRODUCTOS" in tab_actual: gestion_productos.cargar_productos()
+            if "VENTA" in tab_actual:
+                presupuesto_visual.recargar_configuracion_compartida()
+            elif "PRODUCTOS" in tab_actual: gestion_productos.cargar_productos()
             elif "CLIENTES" in tab_actual: gestion_clientes.cargar_clientes()
             elif "HISTORIAL" in tab_actual: historial_ventas.cargar_historial()
             elif "PROVEEDORES" in tab_actual: gestion_proveedores.cargar_proveedores()
             elif "PEDIDOS" in tab_actual: pedidos_fabrica.cargar_pedidos_pendientes()
-        except: 
-            pass
+        except Exception as e:
+            messagebox.showerror(
+                "Error al actualizar la pantalla",
+                f"No se pudieron cargar los datos compartidos.\n\n{e}",
+                parent=self,
+            )
 
 # --- BLOQUE DE EJECUCIÓN PRINCIPAL ---
 if __name__ == "__main__":
@@ -152,6 +186,14 @@ if __name__ == "__main__":
         print("⚙️ Iniciando conexión con la base de datos local y aplicando migraciones...")
         # 1. Ejecutar todas las migraciones al inicio para asegurar la estructura
         migraciones.ejecutar_todas_las_migraciones()
+        try:
+            precios_compartidos.inicializar()
+        except Exception as e:
+            messagebox.showerror(
+                "Supabase no disponible",
+                f"El catálogo compartido no pudo sincronizarse. Las funciones de precios "
+                f"quedarán bloqueadas hasta recuperar la conexión.\n\n{e}",
+            )
         
         print("🎨 Preparando interfaz gráfica...")
         app = App()

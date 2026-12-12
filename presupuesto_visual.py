@@ -5,6 +5,7 @@ from datetime import datetime
 from fpdf import FPDF
 import styles as st # Importamos los estilos
 import database # Importamos para obtener la ruta
+import precios_compartidos
 
 # --- Funciones Auxiliares para Normalización de Búsqueda ---
 def _normalize_string_for_sql_search(column_name):
@@ -23,15 +24,20 @@ def _normalize_string_for_sql_search(column_name):
     return n
 
 def _normalize_python_string_for_search(text):
-    """Normaliza una cadena de Python para comparación, eliminando acentos y caracteres especiales."""
+    """Normaliza una cadena de Python para comparación, eliminando acentos y caracteres especiales.
+    Preserva espacios para mantener tokens separados.
+    """
     if not text: return ""
     text = text.lower()
-    for char in [" ", "-", "_", "/", ".", ",", "(", ")", "[", "]", "*", "+", "|", ":", ";"]:
-        text = text.replace(char, "")
+    # Eliminar símbolos pero preservar espacios
+    for char in ["-", "_", "/", ".", ",", "(", ")", "[", "]", "*", "+", "|", ":", ";"]:
+        text = text.replace(char, " ")
+    # Normalizar tildes y caracteres especiales
     replacements = [('á','a'),('é','e'),('í','i'),('ó','o'),('ú','u'),('ü','u'),('ñ','n'),('ç','c')]
     for old, new in replacements:
         text = text.replace(old, new)
-    return text
+    # Limpiar espacios múltiples
+    return ' '.join(text.split())
 
 # Variables globales
 carrito = []
@@ -39,11 +45,24 @@ total_sin_descuento = 0.0
 combo_lista_precios = None
 lista_proveedores_cache = []
 tabla_busqueda = None
+tabla = None
+chk_tarjeta = None
 label_subtotal_carrito = None
 var_tarjeta = None
 producto_id_seleccionado = None
 codigo_seleccionado = ""
+label_feedback_p2 = None
 desc_seleccionada = None
+ent_custom_desc = None
+ent_custom_precio = None
+ent_custom_cantidad = None
+porcentajes_compartidos = {
+    "particular_1": 0.15,
+    "particular_2": 0.30,
+    "recargo_tarjeta": 0.10,
+}
+
+CODIGO_PRODUCTO_PERSONALIZADO = "XX-XXX"
 
 # --- FUNCIONES DE LÓGICA ---
 
@@ -66,6 +85,8 @@ def obtener_proveedores_lista():
     return lista_proveedores_cache
 
 def buscar_productos_db(termino="", filtro_proveedor=None, filtro_codigo=""):
+    """Busca productos con lógica flexible: palabras en cualquier orden."""
+    precios_compartidos.sincronizar_catalogo()
     conexion = database.conectar()
     cursor = conexion.cursor()
     
@@ -82,14 +103,16 @@ def buscar_productos_db(termino="", filtro_proveedor=None, filtro_codigo=""):
     if filtro_codigo:
         tokens = _normalize_python_string_for_search(filtro_codigo).split()
         for t in tokens:
-            query += f" AND {_normalize_string_for_sql_search('p.codigo_proveedor')} LIKE ?"
-            args.append(f'%{t}%')
+            if t:
+                query += f" AND {_normalize_string_for_sql_search('p.codigo_proveedor')} LIKE ?"
+                args.append(f'%{t}%')
 
     if termino:
         tokens = _normalize_python_string_for_search(termino).split()
         for t in tokens:
-            query += f" AND {_normalize_string_for_sql_search('p.descripcion')} LIKE ?"
-            args.append(f'%{t}%')
+            if t:
+                query += f" AND {_normalize_string_for_sql_search('p.descripcion')} LIKE ?"
+                args.append(f'%{t}%')
 
     if filtro_proveedor:
         query += " AND pr.nombre = ?"
@@ -105,26 +128,74 @@ def buscar_productos_db(termino="", filtro_proveedor=None, filtro_codigo=""):
 def obtener_multiplicador_precio():
     """Devuelve el factor de multiplicación según la lista seleccionada"""
     if not combo_lista_precios: return 1.0
-    seleccion = combo_lista_precios.get()
-    
-    if "15%" in seleccion:
-        return 1.15
-    elif "30%" in seleccion:
-        return 1.30
-    else:
-        return 1.0
+    return precios_compartidos.multiplicador_lista(
+        combo_lista_precios.current(), porcentajes_compartidos
+    )
+
+
+def recargar_configuracion_compartida(recalcular=True):
+    global porcentajes_compartidos
+    settings = precios_compartidos.obtener_configuracion()
+    porcentajes_compartidos = settings
+    if combo_lista_precios:
+        indice = combo_lista_precios.current()
+        opciones = [
+            "Profesional",
+            f"Particular {settings['particular_1'] * 100:g}%",
+            f"Particular {settings['particular_2'] * 100:g}%",
+        ]
+        combo_lista_precios.configure(values=opciones)
+        combo_lista_precios.current(indice if indice in (0, 1, 2) else 1)
+    if "chk_tarjeta" in globals() and chk_tarjeta:
+        chk_tarjeta.config(
+            text=f"TARJETA (+{settings['recargo_tarjeta'] * 100:g}%)"
+        )
+    if tabla_busqueda:
+        tabla_busqueda.heading("precio_15", text=f"P. PART. {settings['particular_1'] * 100:g}%")
+        tabla_busqueda.heading("precio_30", text=f"P. PART. {settings['particular_2'] * 100:g}%")
+    if recalcular and carrito and tabla:
+        recalcular_carrito()
+    return settings
+
+
+def actualizar_lista_seleccionada(event=None):
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudieron actualizar los porcentajes compartidos.\n\n{e}",
+        )
+        return
+    recalcular_carrito()
+
+
+def actualizar_estado_tarjeta():
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudo actualizar el recargo compartido.\n\n{e}",
+        )
+        return
+    actualizar_total_visual()
+
 
 def actualizar_total_visual():
     global total_sin_descuento
     
-    multiplicador_tarjeta = 1.10 if var_tarjeta.get() else 1.0
+    multiplicador_tarjeta = (
+        1.0 + porcentajes_compartidos["recargo_tarjeta"]
+        if var_tarjeta.get() else 1.0
+    )
     total_final = round(total_sin_descuento * multiplicador_tarjeta, 2)
     
     if total_sin_descuento <= 0:
         label_total.config(text="TOTAL: $ -", fg=st.ACCENT)
         label_subtotal_carrito.config(text="SUBTOTAL CARRITO: $ 0.00")
     else:
-        label_total.config(text=f"TOTAL: $ {total_final:.2f}", fg="darkgreen")
+        label_total.config(text=f"TOTAL: $ {total_final:.2f}", fg=st.ACCENT)
         label_subtotal_carrito.config(text=f"SUBTOTAL CARRITO: $ {total_sin_descuento:.2f}")
 
     if tabla.exists("total_row"):
@@ -148,23 +219,30 @@ def recalcular_carrito(event=None):
     multiplicador_global = obtener_multiplicador_precio()
 
     for item in carrito:
-        precio_base = item['precio_base_lista']
-
         markup_mode = item.get('markup_mode', 'global')
-        if markup_mode == 'fixed':
-            # porcentaje almacenado como decimal (ej. 0.15)
-            pct = float(item.get('markup_percent', multiplicador_global - 1.0))
-            nuevo_precio_unitario = round(precio_base * (1.0 + pct), 2)
+        if markup_mode == 'manual':
+            nuevo_precio_unitario = round(float(item.get('precio_unitario', 0.0)), 2)
         else:
-            # 'global' -> usa la lista seleccionada
-            nuevo_precio_unitario = round(precio_base * multiplicador_global, 2)
+            precio_base = float(item.get('precio_base_lista', 0.0))
+            if markup_mode == 'fixed':
+                # porcentaje almacenado como decimal (ej. 0.15)
+                pct = float(item.get('markup_percent', multiplicador_global - 1.0))
+                nuevo_precio_unitario = round(precio_base * (1.0 + pct), 2)
+            else:
+                # 'global' -> usa la lista seleccionada
+                nuevo_precio_unitario = round(precio_base * multiplicador_global, 2)
 
         nuevo_subtotal = round(nuevo_precio_unitario * item['cantidad'], 2)
 
         item['precio_unitario'] = nuevo_precio_unitario
 
         # Mostrar abreviatura del modo en la columna 'mod'
-        modo_label = 'GLB' if markup_mode == 'global' else f"{int(round(item.get('markup_percent', 0.0)*100))}%"
+        if markup_mode == 'global':
+            modo_label = 'GLB'
+        elif markup_mode == 'fixed':
+            modo_label = f"{int(round(item.get('markup_percent', 0.0)*100))}%"
+        else:
+            modo_label = 'MAN'
 
         tabla.insert("", "end", values=(item['codigo'], item['descripcion'], item['cantidad'], f"$ {nuevo_precio_unitario:.2f}", f"$ {nuevo_subtotal:.2f}", modo_label, "🗑️"))
         total_sin_descuento = round(total_sin_descuento + nuevo_subtotal, 2)
@@ -184,6 +262,13 @@ def agregar_producto(event=None):
         return
 
     if cantidad <= 0: return
+
+    try:
+        precios_compartidos.sincronizar_catalogo()
+        recargar_configuracion_compartida(recalcular=False)
+    except Exception as e:
+        messagebox.showerror("Supabase no disponible", f"No se pudieron actualizar los precios.\n\n{e}")
+        return
 
     conexion = database.conectar()
     cursor = conexion.cursor()
@@ -222,6 +307,71 @@ def agregar_producto(event=None):
     else:
         messagebox.showwarning("No encontrado", "El producto no existe.")
 
+def agregar_producto_fuera_lista(event=None):
+    global total_sin_descuento
+
+    descripcion = ent_custom_desc.get().strip() if ent_custom_desc else ""
+    precio_texto = ent_custom_precio.get().strip() if ent_custom_precio else ""
+    cantidad_texto = ent_custom_cantidad.get().strip() if ent_custom_cantidad else "1"
+
+    if not descripcion:
+        messagebox.showwarning("Dato faltante", "La descripción es obligatoria.")
+        return
+
+    try:
+        precio_final = float(precio_texto)
+    except ValueError:
+        messagebox.showerror("Error", "El precio final debe ser numérico.")
+        return
+
+    if precio_final <= 0:
+        messagebox.showerror("Error", "El precio final debe ser mayor a 0.")
+        return
+
+    try:
+        cantidad = int(cantidad_texto)
+    except ValueError:
+        messagebox.showerror("Error", "La cantidad debe ser un número entero.")
+        return
+
+    if cantidad <= 0:
+        messagebox.showerror("Error", "La cantidad debe ser mayor a 0.")
+        return
+
+    subtotal = round(cantidad * precio_final, 2)
+    item_custom = {
+        'prod_id': None,
+        'cantidad': cantidad,
+        'precio_unitario': round(precio_final, 2),
+        'precio_base_lista': round(precio_final, 2),
+        'codigo': CODIGO_PRODUCTO_PERSONALIZADO,
+        'descripcion': descripcion,
+        'markup_mode': 'manual',
+        'es_personalizado': True
+    }
+    carrito.append(item_custom)
+
+    tabla.insert("", "end", values=(CODIGO_PRODUCTO_PERSONALIZADO, descripcion, cantidad, f"$ {precio_final:.2f}", f"$ {subtotal:.2f}", 'MAN', "🗑️"))
+    total_sin_descuento = round(total_sin_descuento + subtotal, 2)
+    actualizar_total_visual()
+
+    ent_custom_desc.delete(0, tk.END)
+    ent_custom_precio.delete(0, tk.END)
+    ent_custom_cantidad.delete(0, tk.END)
+    ent_custom_cantidad.insert(0, "1")
+    ent_custom_desc.focus_set()
+
+def asegurar_columna_descripcion_personalizada(cursor):
+    cursor.execute("PRAGMA table_info(presupuesto_detalles)")
+    columnas = [row[1] for row in cursor.fetchall()]
+    if 'descripcion_personalizada' not in columnas:
+        cursor.execute("ALTER TABLE presupuesto_detalles ADD COLUMN descripcion_personalizada TEXT")
+
+def _tiene_columna_descripcion_personalizada(cursor):
+    cursor.execute("PRAGMA table_info(presupuesto_detalles)")
+    columnas = [row[1] for row in cursor.fetchall()]
+    return 'descripcion_personalizada' in columnas
+
 def borrar_item_especifico(item_id):
     global total_sin_descuento
     valores = tabla.item(item_id, "values")
@@ -244,12 +394,20 @@ def generar_ticket_pdf(presupuesto_id=None, vista_previa=False):
             cursor = conexion.cursor()
             cursor.execute("SELECT cliente_nombre, fecha, total, cliente_tipo FROM presupuestos WHERE id = ?", (presupuesto_id,))
             datos_venta = cursor.fetchone()
-            cursor.execute('''
-                SELECT p.descripcion, d.cantidad, d.precio_unitario_congelado 
-                FROM presupuesto_detalles d
-                JOIN productos p ON d.producto_id = p.id
-                WHERE d.presupuesto_id = ?
-            ''', (presupuesto_id,))
+            if _tiene_columna_descripcion_personalizada(cursor):
+                cursor.execute('''
+                    SELECT COALESCE(d.descripcion_personalizada, p.descripcion), d.cantidad, d.precio_unitario_congelado 
+                    FROM presupuesto_detalles d
+                    LEFT JOIN productos p ON d.producto_id = p.id
+                    WHERE d.presupuesto_id = ?
+                ''', (presupuesto_id,))
+            else:
+                cursor.execute('''
+                    SELECT p.descripcion, d.cantidad, d.precio_unitario_congelado 
+                    FROM presupuesto_detalles d
+                    LEFT JOIN productos p ON d.producto_id = p.id
+                    WHERE d.presupuesto_id = ?
+                ''', (presupuesto_id,))
             items = cursor.fetchall()
             conexion.close()
             if not datos_venta: return
@@ -369,11 +527,23 @@ def guardar_presupuesto(imprimir=False):
     if not carrito: 
         messagebox.showwarning("Atención", "El carrito está vacío.")
         return
+
+    try:
+        precios_compartidos.sincronizar_catalogo()
+        recargar_configuracion_compartida(recalcular=True)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se puede guardar una venta con precios desactualizados.\n\n{e}",
+        )
+        return
     
     total_final = round(total_sin_descuento, 2)
     
     if var_tarjeta.get():
-        total_final = round(total_final * 1.10, 2)
+        total_final = round(
+            total_final * (1.0 + porcentajes_compartidos["recargo_tarjeta"]), 2
+        )
 
     try:
         nombre_cliente = combo_cliente.get().strip() or "Consumidor Final"
@@ -381,12 +551,26 @@ def guardar_presupuesto(imprimir=False):
         
         conexion = database.conectar()
         cursor = conexion.cursor()
+        asegurar_columna_descripcion_personalizada(cursor)
         cursor.execute("INSERT INTO presupuestos (cliente_nombre, total, cliente_tipo) VALUES (?, ?, ?) RETURNING id", (nombre_cliente, float(total_final), tipo_cliente))
         presupuesto_id = cursor.fetchone()[0]
         
         for item in carrito:
-            cursor.execute('INSERT INTO presupuesto_detalles (presupuesto_id, producto_id, cantidad, precio_unitario_congelado) VALUES (?, ?, ?, ?)',
-                           (presupuesto_id, item['prod_id'], item['cantidad'], item['precio_unitario']))
+            cursor.execute('''
+                INSERT INTO presupuesto_detalles (
+                    presupuesto_id,
+                    producto_id,
+                    cantidad,
+                    precio_unitario_congelado,
+                    descripcion_personalizada
+                ) VALUES (?, ?, ?, ?, ?)
+            ''', (
+                presupuesto_id,
+                item.get('prod_id'),
+                item['cantidad'],
+                item['precio_unitario'],
+                item['descripcion'] if item.get('es_personalizado') else None
+            ))
         conexion.commit()
         conexion.close()
 
@@ -412,6 +596,13 @@ def cancelar_venta():
     entrada_cantidad.delete(0, tk.END)
     ent_p2_cod.delete(0, tk.END)
     ent_p2_desc.delete(0, tk.END)
+    if ent_custom_desc:
+        ent_custom_desc.delete(0, tk.END)
+    if ent_custom_precio:
+        ent_custom_precio.delete(0, tk.END)
+    if ent_custom_cantidad:
+        ent_custom_cantidad.delete(0, tk.END)
+        ent_custom_cantidad.insert(0, "1")
 
 def limpiar_busqueda():
     ent_p2_cod.delete(0, tk.END)
@@ -419,17 +610,32 @@ def limpiar_busqueda():
     buscar_p2()
 
 def buscar_p2(_=None):
+    global producto_id_seleccionado
     for row in tabla_busqueda.get_children(): 
         tabla_busqueda.delete(row)
     
     prov = None if combo_p2_prov.get() == "TODOS" else combo_p2_prov.get()
-    res = buscar_productos_db(termino=ent_p2_desc.get(), filtro_proveedor=prov, filtro_codigo=ent_p2_cod.get())
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+        res = buscar_productos_db(
+            termino=ent_p2_desc.get(),
+            filtro_proveedor=prov,
+            filtro_codigo=ent_p2_cod.get(),
+        )
+    except Exception as e:
+        producto_id_seleccionado = None
+        label_feedback_p2.config(
+            text=f"Sin conexión a Supabase; no se muestran precios desactualizados. {e}",
+            fg=st.RED_ERROR,
+        )
+        return
+    label_feedback_p2.config(text="", fg=st.TEXT_SECONDARY)
     
     for r in res:
         p_id, cod, desc, prov_nom, costo, coef, iva, desc_g, inc_g = r
         precio_prof = costo * (1 - (desc_g or 0)) * (1 + (inc_g or 0)) * coef * (1 + iva)
-        precio_15 = precio_prof * 1.15
-        precio_30 = precio_prof * 1.30
+        precio_15 = precio_prof * (1 + porcentajes_compartidos["particular_1"])
+        precio_30 = precio_prof * (1 + porcentajes_compartidos["particular_2"])
         tabla_busqueda.insert("", "end", iid=p_id, values=(cod, desc, prov_nom, f"$ {precio_prof:.2f}", f"$ {precio_15:.2f}", f"$ {precio_30:.2f}"))
 
 def seleccionar_p2(event=None):
@@ -456,12 +662,27 @@ def filtrar_provs_p2(event):
 
 class PricePercentDialog(simpledialog.Dialog):
     """Diálogo para seleccionar porcentaje de ganancia por ítem.
-    Opciones: 'Global' (usar lista global), porcentajes fijos (0%, 15%, 30%) o personalizado (ingresar %).
+    Opciones: lista global, porcentajes compartidos o porcentaje personalizado.
     Devuelve (mode, percent) donde mode es 'global' o 'fixed' y percent es decimal (ej. 0.15) cuando corresponde.
     """
     def __init__(self, parent, current_mode='global', current_percent=None):
-        self.current_mode = current_mode
         self.current_percent = current_percent
+        self.settings = porcentajes_compartidos.copy()
+        self.current_mode = current_mode
+        if current_mode == "fixed":
+            fixed_options = {
+                "fixed_0": 0.0,
+                "fixed_1": self.settings["particular_1"],
+                "fixed_2": self.settings["particular_2"],
+            }
+            self.current_mode = next(
+                (
+                    option for option, percent in fixed_options.items()
+                    if current_percent is not None
+                    and abs(float(current_percent) - percent) < 0.000001
+                ),
+                "custom",
+            )
         self.result = None
         super().__init__(parent, title="Porcentaje de ganancia por ítem")
 
@@ -472,8 +693,8 @@ class PricePercentDialog(simpledialog.Dialog):
         opciones = [
             ('Usar lista global', 'global'),
             ('Profesional (0%)', 'fixed_0'),
-            ('Particular 15%', 'fixed_15'),
-            ('Particular 30%', 'fixed_30'),
+            (f"Particular {self.settings['particular_1'] * 100:g}%", 'fixed_1'),
+            (f"Particular {self.settings['particular_2'] * 100:g}%", 'fixed_2'),
             ('Personalizado %', 'custom')
         ]
 
@@ -501,10 +722,12 @@ class PricePercentDialog(simpledialog.Dialog):
             self.result = ('global', None)
             return
         if mode.startswith('fixed_'):
-            try:
-                pct = float(mode.split('_')[1]) / 100.0
-            except Exception:
-                pct = 0.0
+            fixed_values = {
+                "fixed_0": 0.0,
+                "fixed_1": self.settings["particular_1"],
+                "fixed_2": self.settings["particular_2"],
+            }
+            pct = fixed_values[mode]
             self.result = ('fixed', pct)
             return
         # custom
@@ -531,7 +754,12 @@ def on_tabla_click(event):
         # Abrir diálogo de porcentaje
         cur_mode = item.get('markup_mode', 'global')
         cur_pct = item.get('markup_percent', None)
-        d = PricePercentDialog(tabla, current_mode=cur_mode, current_percent=cur_pct)
+        try:
+            recargar_configuracion_compartida(recalcular=False)
+            d = PricePercentDialog(tabla, current_mode=cur_mode, current_percent=cur_pct)
+        except Exception as e:
+            messagebox.showerror("Supabase no disponible", f"No se pudieron cargar los porcentajes compartidos.\n\n{e}")
+            return
         if d.result:
             mode_sel, pct = d.result
             if mode_sel == 'global':
@@ -557,30 +785,42 @@ def on_tabla_click(event):
 
 # --- INTERFAZ ---
 def montar_interfaz(parent):
-    global combo_cliente, entrada_cantidad, tabla, label_total, combo_lista_precios, label_prod_sel, var_tarjeta, label_subtotal_carrito
+    global combo_cliente, entrada_cantidad, tabla, label_total, combo_lista_precios, label_prod_sel, var_tarjeta, label_subtotal_carrito, chk_tarjeta, label_feedback_p2
     global tabla_busqueda, ent_p2_cod, ent_p2_desc, combo_p2_prov
+    global ent_custom_desc, ent_custom_precio, ent_custom_cantidad
     
     ventana = tk.Frame(parent, bg=st.BG_MAIN)
+    ventana.columnconfigure(0, weight=1)
+    ventana.rowconfigure(5, weight=1)
     var_tarjeta = tk.BooleanVar(value=False)
 
     # CABECERA
     f_header = tk.Frame(ventana, bg=st.BG_CARD, padx=15, pady=10)
-    f_header.pack(fill=tk.X, padx=15, pady=(10, 5))
+    f_header.grid(row=0, column=0, sticky="ew", padx=15, pady=(10, 5))
 
     tk.Label(f_header, text="CLIENTE:", font=st.FONT_LABEL, bg=st.BG_CARD, fg=st.TEXT_SECONDARY).pack(side=tk.LEFT, padx=5)
     combo_cliente = ttk.Combobox(f_header, values=obtener_clientes(), font=st.FONT_INPUT, width=30)
     combo_cliente.pack(side=tk.LEFT, padx=5)
 
     tk.Label(f_header, text="LISTA:", font=st.FONT_LABEL, bg=st.BG_CARD, fg=st.TEXT_SECONDARY).pack(side=tk.LEFT, padx=(20, 5))
-    combo_lista_precios = ttk.Combobox(f_header, values=["Profesional", "Particular 15%", "Particular 30%"], state="readonly", font=st.FONT_INPUT, width=15)
-    combo_lista_precios.set("Particular 15%")
+    combo_lista_precios = ttk.Combobox(f_header, values=["Profesional"], state="readonly", font=st.FONT_INPUT, width=15)
+    combo_lista_precios.current(0)
     combo_lista_precios.pack(side=tk.LEFT, padx=5)
-    combo_lista_precios.bind("<<ComboboxSelected>>", recalcular_carrito)
+    combo_lista_precios.bind("<<ComboboxSelected>>", actualizar_lista_seleccionada)
 
-    chk_tarjeta = tk.Checkbutton(f_header, text="TARJETA (+10%)", variable=var_tarjeta, 
-                                 command=actualizar_total_visual, bg=st.BG_CARD, fg=st.ACCENT, 
+    chk_tarjeta = tk.Checkbutton(f_header, text="TARJETA", variable=var_tarjeta,
+                                 command=actualizar_estado_tarjeta, bg=st.BG_CARD, fg=st.ACCENT,
                                  selectcolor=st.BG_MAIN, font=st.FONT_LABEL, activebackground=st.BG_CARD)
     chk_tarjeta.pack(side=tk.LEFT, padx=20)
+
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+        combo_lista_precios.current(1)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudieron cargar las listas y porcentajes compartidos.\n\n{e}",
+        )
 
     # BOTONES DE ACCIÓN RÁPIDA
     f_acciones_header = tk.Frame(f_header, bg=st.BG_CARD)
@@ -593,10 +833,11 @@ def montar_interfaz(parent):
 
     # SECCIÓN BÚSQUEDA
     f_busqueda = tk.Frame(ventana, bg=st.BG_MAIN, padx=15)
-    f_busqueda.pack(fill=tk.X, pady=5)
+    f_busqueda.grid(row=1, column=0, sticky="ew", pady=5)
     
     f_busqueda.columnconfigure(1, weight=1)
     f_busqueda.columnconfigure(3, weight=2)
+    f_busqueda.columnconfigure(5, weight=1)
 
     tk.Label(f_busqueda, text="CÓDIGO:", font=st.FONT_LABEL, bg=st.BG_MAIN, fg="white").grid(row=0, column=0, padx=5, sticky="w")
     ent_p2_cod = tk.Entry(f_busqueda, font=st.FONT_INPUT, bg=st.BG_INPUT, fg="white", bd=0)
@@ -615,31 +856,35 @@ def montar_interfaz(parent):
     combo_p2_prov.bind("<<ComboboxSelected>>", buscar_p2)
     combo_p2_prov.bind("<KeyRelease>", filtrar_provs_p2)
     tk.Button(f_busqueda, text="🧹", command=limpiar_busqueda, **st.estilo_boton(st.BG_CARD)).grid(row=0, column=6, padx=5)
+    label_feedback_p2 = tk.Label(
+        f_busqueda, text="", font=st.FONT_NORMAL,
+        bg=st.BG_MAIN, fg=st.TEXT_SECONDARY, anchor="w",
+    )
+    label_feedback_p2.grid(row=1, column=0, columnspan=7, sticky="ew", padx=5)
 
-    # TABLA BÚSQUEDA (ahora muestra 3 precios: Profesional, +15% y +30%)
+    # La tabla muestra los precios calculados con los porcentajes compartidos.
     cols_b = ("cod", "desc", "prov", "precio_prof", "precio_15", "precio_30")
     tabla_busqueda = ttk.Treeview(ventana, columns=cols_b, show="headings", height=5)
     tabla_busqueda.heading("cod", text="CÓDIGO")
     tabla_busqueda.heading("desc", text="DESCRIPCIÓN")
     tabla_busqueda.heading("prov", text="PROVEEDOR")
     tabla_busqueda.heading("precio_prof", text="P. PROFESIONAL")
-    tabla_busqueda.heading("precio_15", text="P. PART. 15%")
-    tabla_busqueda.heading("precio_30", text="P. PART. 30%")
+    tabla_busqueda.heading("precio_15", text="P. PARTICULAR")
+    tabla_busqueda.heading("precio_30", text="P. PARTICULAR")
     # Ajustes de ancho y comportamiento de estiramiento (proporciones solicitadas)
-    # Tabla superior: Código (10%), Descripción (expandible ~50%), Proveedor (12-15%), Precios (10% cada uno)
-    tabla_busqueda.column("cod", width=270, minwidth=180, stretch=False)
-    tabla_busqueda.column("desc", width=520, minwidth=200, stretch=True)
-    tabla_busqueda.column("prov", width=420, minwidth=240, stretch=False)
-    tabla_busqueda.column("precio_prof", width=270, minwidth=210, anchor="e", stretch=False)
-    tabla_busqueda.column("precio_15", width=270, minwidth=210, anchor="e", stretch=False)
-    tabla_busqueda.column("precio_30", width=270, minwidth=210, anchor="e", stretch=False)
-    tabla_busqueda.pack(fill=tk.X, padx=15, pady=5)
+    tabla_busqueda.column("cod", width=140, minwidth=100, stretch=False)
+    tabla_busqueda.column("desc", width=320, minwidth=220, stretch=True)
+    tabla_busqueda.column("prov", width=180, minwidth=140, stretch=False)
+    tabla_busqueda.column("precio_prof", width=140, minwidth=120, anchor="e", stretch=False)
+    tabla_busqueda.column("precio_15", width=140, minwidth=120, anchor="e", stretch=False)
+    tabla_busqueda.column("precio_30", width=140, minwidth=120, anchor="e", stretch=False)
+    tabla_busqueda.grid(row=2, column=0, sticky="nsew", padx=15, pady=5)
     tabla_busqueda.bind("<<TreeviewSelect>>", seleccionar_p2)
     tabla_busqueda.bind("<Double-1>", lambda e: entrada_cantidad.focus_set())
 
     # CANTIDAD Y AÑADIR
     f_add = tk.Frame(ventana, bg=st.BG_MAIN, pady=5)
-    f_add.pack(fill=tk.X, padx=15)
+    f_add.grid(row=3, column=0, sticky="ew", padx=15)
     
     label_prod_sel = tk.Label(f_add, text="", font=st.FONT_NORMAL, fg=st.ACCENT, bg=st.BG_MAIN)
     label_prod_sel.pack(side=tk.LEFT, padx=10)
@@ -649,6 +894,33 @@ def montar_interfaz(parent):
     entrada_cantidad.pack(side=tk.LEFT, padx=5)
     entrada_cantidad.bind("<Return>", agregar_producto)
     tk.Button(f_add, text="➕ AÑADIR", command=agregar_producto, **st.estilo_boton(st.ACCENT)).pack(side=tk.LEFT, padx=10)
+
+    # PRODUCTO FUERA DE LISTA
+    f_custom = tk.Frame(ventana, bg=st.BG_CARD, padx=15, pady=8)
+    f_custom.grid(row=4, column=0, sticky="ew", padx=15, pady=(0, 5))
+    f_custom.columnconfigure(1, weight=2)
+    f_custom.columnconfigure(3, weight=1)
+
+    tk.Label(f_custom, text="PRODUCTO FUERA DE LISTA", font=st.FONT_LABEL, bg=st.BG_CARD, fg=st.ACCENT).grid(row=0, column=0, columnspan=7, sticky="w", pady=(0, 6))
+    tk.Label(f_custom, text="DESCRIPCIÓN:", font=st.FONT_LABEL, bg=st.BG_CARD, fg=st.TEXT_SECONDARY).grid(row=1, column=0, padx=5, sticky="w")
+    ent_custom_desc = tk.Entry(f_custom, font=st.FONT_INPUT, bg=st.BG_INPUT, fg="white", bd=0)
+    ent_custom_desc.grid(row=1, column=1, padx=5, sticky="ew")
+
+    tk.Label(f_custom, text="PRECIO FINAL:", font=st.FONT_LABEL, bg=st.BG_CARD, fg=st.TEXT_SECONDARY).grid(row=1, column=2, padx=(15, 5), sticky="w")
+    ent_custom_precio = tk.Entry(f_custom, font=st.FONT_INPUT, justify="right")
+    ent_custom_precio.grid(row=1, column=3, padx=5, sticky="ew")
+
+    tk.Label(f_custom, text="CANTIDAD:", font=st.FONT_LABEL, bg=st.BG_CARD, fg=st.TEXT_SECONDARY).grid(row=1, column=4, padx=(15, 5), sticky="w")
+    ent_custom_cantidad = tk.Entry(f_custom, width=6, font=st.FONT_INPUT, justify="center")
+    ent_custom_cantidad.grid(row=1, column=5, padx=5, sticky="w")
+    ent_custom_cantidad.insert(0, "1")
+
+    btn_add_custom = tk.Button(f_custom, text="➕ AGREGAR A LA VENTA", command=agregar_producto_fuera_lista, **st.estilo_boton(st.ACCENT))
+    btn_add_custom.grid(row=1, column=6, padx=(15, 5), sticky="e")
+
+    ent_custom_desc.bind("<Return>", agregar_producto_fuera_lista)
+    ent_custom_precio.bind("<Return>", agregar_producto_fuera_lista)
+    ent_custom_cantidad.bind("<Return>", agregar_producto_fuera_lista)
 
     # TABLA CARRITO
     columnas = ("cod", "desc", "cant", "p_unit", "subtotal", "mod", "del")
@@ -660,24 +932,24 @@ def montar_interfaz(parent):
     tabla.heading("subtotal", text="SUBTOTAL")
     tabla.heading("mod", text="📎")
     tabla.heading("del", text="🗑️")
-    # Tabla carrito: Código reducido, Descripción expandible (~50-55%), Cantidad pequeña, Precios fijos, Iconos estrechos
-    tabla.column("cod", width=240, minwidth=180, stretch=False)
-    tabla.column("desc", width=560, minwidth=220, stretch=True)
-    tabla.column("cant", width=210, minwidth=150, anchor="center", stretch=False)
-    tabla.column("p_unit", width=360, minwidth=270, anchor="e", stretch=False)
-    tabla.column("subtotal", width=360, minwidth=270, anchor="e", stretch=False)
-    tabla.column("mod", width=120, minwidth=90, anchor="center", stretch=False)
-    tabla.column("del", width=120, minwidth=90, anchor="center", stretch=False)
-    tabla.pack(fill=tk.BOTH, expand=True, padx=15, pady=5)
+    # Tabla carrito: Descripción expandible y columnas de precio más compactas para adaptarse al ancho
+    tabla.column("cod", width=100, minwidth=90, stretch=False)
+    tabla.column("desc", width=320, minwidth=220, stretch=True)
+    tabla.column("cant", width=70, minwidth=60, anchor="center", stretch=False)
+    tabla.column("p_unit", width=110, minwidth=90, anchor="e", stretch=False)
+    tabla.column("subtotal", width=110, minwidth=90, anchor="e", stretch=False)
+    tabla.column("mod", width=60, minwidth=50, anchor="center", stretch=False)
+    tabla.column("del", width=60, minwidth=50, anchor="center", stretch=False)
+    tabla.grid(row=5, column=0, sticky="nsew", padx=15, pady=5)
     tabla.bind("<Button-1>", on_tabla_click)
     tabla.tag_configure('total_tag', background=st.BG_CARD, foreground=st.ACCENT, font=st.FONT_LABEL)
     
     label_subtotal_carrito = tk.Label(ventana, text="SUBTOTAL CARRITO: $ 0.00", font=st.FONT_LABEL, bg=st.BG_MAIN, fg=st.TEXT_PRIMARY)
-    label_subtotal_carrito.pack(fill=tk.X, padx=15, pady=(0, 5), anchor="e")
+    label_subtotal_carrito.grid(row=6, column=0, sticky="e", padx=15, pady=(0, 5))
 
     # PIE: TOTALES
     f_footer = tk.Frame(ventana, bg=st.BG_MAIN, pady=10)
-    f_footer.pack(fill=tk.X, padx=15)
+    f_footer.grid(row=7, column=0, sticky="ew", padx=15)
     
     label_total = tk.Label(f_footer, text="TOTAL: $ -", font=("Inter", 24, "bold"), fg=st.ACCENT, bg=st.BG_MAIN)
     label_total.pack(side=tk.LEFT)
@@ -689,6 +961,14 @@ def montar_interfaz(parent):
     tk.Button(f_acciones_finales, text="❌ CANCELAR TODO", command=cancelar_venta, **st.estilo_boton(st.RED_ERROR)).pack(side=tk.RIGHT, padx=5)
     tk.Button(f_acciones_finales, text="💾 GUARDAR VENTA", command=lambda: guardar_presupuesto(False), **st.estilo_boton(st.ACCENT)).pack(side=tk.RIGHT, padx=5)
     tk.Button(f_acciones_finales, text="💾🖨️ GUARDAR E IMPRIMIR", command=lambda: guardar_presupuesto(True), **st.estilo_boton()).pack(side=tk.RIGHT, padx=5)
+
+    try:
+        recargar_configuracion_compartida(recalcular=False)
+    except Exception as e:
+        messagebox.showerror(
+            "Supabase no disponible",
+            f"No se pudieron cargar los porcentajes compartidos.\n\n{e}",
+        )
 
     return ventana
 

@@ -1,57 +1,21 @@
 import tkinter as tk
 from tkinter import messagebox, ttk
 import os
-import psycopg2
-import sqlite3 # Import sqlite3
-from PIL import Image, ImageTk # Keep PIL imports
-import styles as st # Importamos los estilos
-import database # Importamos para obtener la ruta
-
-# --- Funciones Auxiliares para Normalización de Búsqueda ---
-def _normalize_string_for_sql_search(column_name):
-    """Genera un fragmento SQL para normalizar una cadena para búsqueda.
-    Elimina espacios, guiones, guiones bajos, barras y acentos comunes en español.
-    """
-    n = f"LOWER({column_name})"
-    for char in [" ", "-", "_", "/", ".", ",", "(", ")", "[", "]", "*", "+", "|", ":", ";"]:
-        n = f"REPLACE({n}, '{char}', '')"
-    replacements = [
-        ('á','a'),('é','e'),('í','i'),('ó','o'),('ú','u'),('ü','u'),('ñ','n'),('ç','c'),
-        ('Á','a'),('É','e'),('Í','i'),('Ó','o'),('Ú','u'),('Ü','u'),('Ñ','n'),('Ç','c')
-    ]
-    for old, new in replacements:
-        n = f"REPLACE({n}, '{old}', '{new}')"
-    return n
-
-def _normalize_python_string_for_search(text):
-    """Normaliza una cadena de Python para comparación, eliminando acentos y caracteres especiales."""
-    text = text.lower().replace(' ', '').replace('-', '').replace('_', '').replace('/', '')
-    return text.replace('á', 'a').replace('é', 'e').replace('í', 'i').replace('ó', 'o').replace('ú', 'u').replace('ü', 'u').replace('ñ', 'n')
+from PIL import Image, ImageTk
+import styles as st
+import database
+import precios_compartidos
+from sincronizador import sincronizador
 
 # Global para mapear sugerencias
 sugerencias_map = {}
 
 def obtener_productos(filtro=""):
-    """Consulta la DB buscando por código o por descripción"""
-    conexion = database.conectar()
-    if not conexion: return []
-    cursor = conexion.cursor()
-    tokens = _normalize_python_string_for_search(filtro).split()
-    if not tokens: return []
-
-    norm_cod = _normalize_string_for_sql_search("codigo_proveedor")
-    norm_desc = _normalize_string_for_sql_search("descripcion")
-    
-    cond_cod = " AND ".join([f"{norm_cod} LIKE ?" for _ in tokens])
-    cond_desc = " AND ".join([f"{norm_desc} LIKE ?" for _ in tokens])
-
-    query = f"SELECT id, codigo_proveedor, descripcion FROM productos WHERE (({cond_cod}) OR ({cond_desc})) AND estado = 'ACTIVO' LIMIT 10"
-    
-    params = [f"%{t}%" for t in tokens] * 2
-    cursor.execute(query, params) # Use %s placeholders
-    resultados = cursor.fetchall()
-    conexion.close()
-    return resultados
+    """Consulta la DB buscando por código o descripción.
+    Búsqueda flexible: encuentra palabras en cualquier orden.
+    Con sincronización automática y manejo seguro de duplicados.
+    """
+    return sincronizador.obtener_productos_seguro(filtro)
 
 def actualizar_sugerencias(event=None):
     """Se ejecuta cada vez que el usuario escribe en la caja de búsqueda"""
@@ -63,7 +27,11 @@ def actualizar_sugerencias(event=None):
         lista_sugerencias.place_forget()
         return
 
-    productos = obtener_productos(texto)
+    try:
+        productos = obtener_productos(texto)
+    except Exception:
+        label_precio.config(text="Precios compartidos no disponibles")
+        return
     
     if productos:
         for p in productos:
@@ -93,31 +61,16 @@ def seleccionar_producto(event=None):
     mostrar_detalle(producto_id=producto_id)
 
 def mostrar_detalle(codigo_buscado=None, producto_id=None):
-    """Muestra la info y la foto en tamaño grande"""
-    conexion = database.conectar()
-    if not conexion: return # No need to import sqlite3 here, database.py handles it
-    cursor = conexion.cursor()
-
-    if producto_id:
-        where_clause = "WHERE p.id = ?"
-        param = producto_id
-    else:
-        where_clause = "WHERE p.codigo_proveedor = ?"
-        param = entrada_busqueda.get().strip().upper()
-
-    query = '''
-        SELECT p.descripcion, p.costo_base, p.coeficiente_ganancia, p.iva, pr.descuento_global, pr.incremento_global, p.codigo_proveedor
-        FROM productos p
-        JOIN proveedores pr ON p.proveedor_id = pr.id
-        {where_clause}
-    ''' # Use %s placeholder
-    cursor.execute(query, (param,))
-    producto = cursor.fetchone()
-    conexion.close()
-
+    """Muestra la info y la foto en tamaño grande con sincronización segura."""
+    
+    # Obtener detalle con sincronización automática y manejo de errores
+    producto = sincronizador.obtener_detalle_producto_seguro(
+        codigo_buscado or entrada_busqueda.get().strip().upper(),
+        producto_id
+    )
+    
     if producto:
         desc, costo, coef, iva, desc_g, inc_g, cod_real = producto
-        # Aplicamos el descuento e incremento del proveedor al precio final
         precio_final = costo * (1 - (desc_g or 0)) * (1 + (inc_g or 0)) * coef * (1 + iva)
         
         label_desc.config(text=desc)
@@ -129,7 +82,6 @@ def mostrar_detalle(codigo_buscado=None, producto_id=None):
         if os.path.exists(ruta_imagen):
             try:
                 img = Image.open(ruta_imagen)
-                # Redimensionar a 500px manteniendo proporción y alta calidad
                 img.thumbnail((500, 500), Image.Resampling.LANCZOS)
                 img_tk = ImageTk.PhotoImage(img)
                 
@@ -140,7 +92,7 @@ def mostrar_detalle(codigo_buscado=None, producto_id=None):
         else:
             label_imagen.config(image='', text="[ Sin imagen disponible ]", fg="gray")
     else:
-        messagebox.showwarning("No encontrado", f"El código '{codigo_buscado}' no existe.")
+        messagebox.showwarning("No encontrado", f"El producto no existe.")
 
 # --- INTERFAZ GRÁFICA ---
 def montar_interfaz(parent):

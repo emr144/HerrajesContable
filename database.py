@@ -1,4 +1,4 @@
-import sqlite3
+﻿import sqlite3
 import os
 import sys
 import psycopg2
@@ -16,12 +16,12 @@ def conectar_supabase():
     """Crea la conexión a Supabase usando la URL configurada."""
     url = obtener_url_supabase()
     if not url or "TU_URL_DE_SUPABASE_AQUI" in url:
-        print("⚠️ No hay DATABASE_URL válida para Supabase.")
+        print("[!] No hay DATABASE_URL válida para Supabase.")
         return None
     try:
         return psycopg2.connect(url)
     except Exception as e:
-        print(f"⚠️ Error al conectar con Supabase: {e}")
+        print(f"[!] Error al conectar con Supabase: {e}")
         return None
 
 
@@ -81,10 +81,10 @@ def sincronizar_cuenta_corriente_proveedores():
             """, (row_id, id_proveedor, fecha, tipo_cuenta, tipo_movimiento, monto, metodo_pago, descripcion))
 
         conn_sl.commit()
-        print(f"✅ Sincronizados {len(filas)} movimientos desde Supabase.")
+        print(f"[OK] Sincronizados {len(filas)} movimientos desde Supabase.")
         return True
     except Exception as e:
-        print(f"❌ Error sincronizando cuenta_corriente_proveedores: {e}")
+        print(f"[X] Error sincronizando cuenta_corriente_proveedores: {e}")
         if conn_sl:
             conn_sl.rollback()
         return False
@@ -115,7 +115,7 @@ def obtener_ruta_bd():
                 if cloud_path and os.path.exists(cloud_path):
                     return cloud_path
         except Exception as e:
-            print(f"⚠️ Error leyendo ruta_db.txt: {e}")
+            print(f"[!] Error leyendo ruta_db.txt: {e}")
 
     # 3. Retornar ruta local por defecto
     return os.path.join(base_path, "herrajes.db")
@@ -130,7 +130,7 @@ class DatabaseManager:
             # Recalculamos la ruta en cada conexión por si el archivo de config cambió
             return sqlite3.connect(obtener_ruta_bd())
         except Exception as e:
-            print(f"❌ Error al conectar a SQLite: {e}")
+            print(f"[X] Error al conectar a SQLite: {e}")
             return None
 
     def table(self, nombre_tabla):
@@ -151,7 +151,7 @@ class DatabaseManager:
             conn.commit()
             return True
         except Exception as e:
-            print(f"❌ Error en consulta: {e}")
+            print(f"[X] Error en consulta: {e}")
             if conn: conn.rollback()
             return None
         finally:
@@ -216,9 +216,9 @@ class TableHelper:
                 cursor.execute(query, list(item.values()))
             
             conn.commit()
-            print(f"✅ Sincronización exitosa en {self.table_name}")
+            print(f"[OK] Sincronización exitosa en {self.table_name}")
         except Exception as e:
-            print(f"❌ Error en upsert: {e}")
+            print(f"[X] Error en upsert: {e}")
             conn.rollback()
             raise e 
         finally:
@@ -286,9 +286,9 @@ def crear_base_datos():
             cursor.execute("ALTER TABLE cuenta_corriente_proveedores ADD COLUMN metodo_pago TEXT")
 
         conexion.commit()
-        print("🚀 Estructura de SQLite verificada.")
+        print("[*] Estructura de SQLite verificada.")
     except Exception as e:
-        print(f"⚠️ Aviso en inicialización: {e}")
+        print(f"[!] Aviso en inicialización: {e}")
         conexion.rollback()
     finally:
         cursor.close()
