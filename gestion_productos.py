@@ -278,6 +278,8 @@ def modificar_coef_por_proveedor_dialogo():
         
         if messagebox.askyesno("Confirmar Cambio Masivo", msg, parent=dialog):
             try:
+                import importar_excel
+                importar_excel.guardar_snapshot(proveedor_id, f"Coeficiente {nuevo_coef:g} (desde Productos)")
                 conn = database.conectar()
                 cur = conn.cursor()
                 

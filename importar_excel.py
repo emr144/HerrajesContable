@@ -4,7 +4,90 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 import pandas as pd
 import styles as st
+import sqlite3
+import json
+import database
 from database import db 
+
+def _conexion():
+    return sqlite3.connect(database.obtener_ruta_bd(), timeout=30)
+
+def _asegurar_historial(conn):
+    conn.execute("""CREATE TABLE IF NOT EXISTS actualizaciones_historial (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        proveedor_id INTEGER NOT NULL,
+        fecha TEXT DEFAULT CURRENT_TIMESTAMP,
+        descripcion TEXT,
+        snapshot TEXT NOT NULL,
+        deshecha INTEGER DEFAULT 0)""")
+
+def guardar_snapshot(proveedor_id, descripcion):
+    """Guarda el estado actual del proveedor y sus productos para poder deshacer. Devuelve el id."""
+    conn = _conexion()
+    try:
+        _asegurar_historial(conn)
+        conn.row_factory = sqlite3.Row
+        prov = conn.execute("SELECT * FROM proveedores WHERE id = ?", (proveedor_id,)).fetchone()
+        prods = conn.execute("SELECT * FROM productos WHERE proveedor_id = ?", (proveedor_id,)).fetchall()
+        snap = {"proveedor": dict(prov) if prov else None, "productos": [dict(p) for p in prods]}
+        cur = conn.execute(
+            "INSERT INTO actualizaciones_historial (proveedor_id, descripcion, snapshot) VALUES (?, ?, ?)",
+            (proveedor_id, descripcion, json.dumps(snap)))
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+def descartar_snapshot(snapshot_id):
+    conn = _conexion()
+    try:
+        conn.execute("DELETE FROM actualizaciones_historial WHERE id = ?", (snapshot_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+def ultima_actualizacion():
+    conn = _conexion()
+    try:
+        _asegurar_historial(conn)
+        return conn.execute("""SELECT h.id, h.fecha, h.descripcion, p.nombre FROM actualizaciones_historial h
+            LEFT JOIN proveedores p ON p.id = h.proveedor_id
+            WHERE h.deshecha = 0 ORDER BY h.id DESC LIMIT 1""").fetchone()
+    finally:
+        conn.close()
+
+def deshacer_ultima_actualizacion():
+    """Restaura proveedor y productos al estado previo a la última actualización. Devuelve texto o lanza excepción."""
+    conn = _conexion()
+    try:
+        _asegurar_historial(conn)
+        row = conn.execute("SELECT id, proveedor_id, snapshot FROM actualizaciones_historial "
+                           "WHERE deshecha = 0 ORDER BY id DESC LIMIT 1").fetchone()
+        if not row:
+            return None
+        hid, prov_id, raw = row
+        snap = json.loads(raw)
+        if snap["proveedor"]:
+            sets = [k for k in snap["proveedor"] if k != "id"]
+            conn.execute(f"UPDATE proveedores SET {', '.join(k + ' = ?' for k in sets)} WHERE id = ?",
+                         [snap["proveedor"][k] for k in sets] + [prov_id])
+        ids = [p["id"] for p in snap["productos"]]
+        existentes = [r[0] for r in conn.execute("SELECT id FROM productos WHERE proveedor_id = ?", (prov_id,))]
+        for pid in existentes:
+            if pid not in ids:
+                conn.execute("DELETE FROM productos WHERE id = ?", (pid,))
+        for p in snap["productos"]:
+            cols = list(p.keys())
+            conn.execute(f"INSERT OR REPLACE INTO productos ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                         [p[c] for c in cols])
+        conn.execute("UPDATE actualizaciones_historial SET deshecha = 1 WHERE id = ?", (hid,))
+        conn.commit()
+        return f"Se restauraron {len(snap['productos'])} productos."
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 def _ejecutar_importacion(proveedor_id, archivo_excel, numero_lista, fecha_lista, descuento_prov=None, incremento_prov=None, margen_defecto=1.6):
     """Lógica de procesamiento de archivo y carga a la nube."""
@@ -45,17 +128,24 @@ def _ejecutar_importacion(proveedor_id, archivo_excel, numero_lista, fecha_lista
                 "ultima_actualizacion": pd.Timestamp.now().strftime('%Y-%m-%d')
             })
             
-        # 1. Actualizar datos del proveedor
-        db.ejecutar_consulta("""
-            UPDATE proveedores SET descuento_global = %s, incremento_global = %s, 
-            fecha_modif_coeficiente = CURRENT_DATE WHERE id = %s
-        """, (descuento_prov, incremento_prov, proveedor_id))
+        snap_id = guardar_snapshot(proveedor_id, f"Importación de lista {numero_lista}")
+        try:
+            # 1. Actualizar datos del proveedor
+            if db.ejecutar_consulta("""
+                UPDATE proveedores SET descuento_global = %s, incremento_global = %s, 
+                fecha_modif_coeficiente = CURRENT_DATE WHERE id = %s
+            """, (descuento_prov, incremento_prov, proveedor_id)) is None:
+                raise RuntimeError("No se pudo actualizar el proveedor (¿base de datos ocupada?)")
 
-        # 2. Marcar historial como inactivo
-        db.ejecutar_consulta("UPDATE productos SET estado = 'INACTIVO' WHERE proveedor_id = %s", (proveedor_id,))
+            # 2. Marcar historial como inactivo
+            if db.ejecutar_consulta("UPDATE productos SET estado = 'INACTIVO' WHERE proveedor_id = %s", (proveedor_id,)) is None:
+                raise RuntimeError("No se pudieron desactivar los productos anteriores")
 
-        # 3. Cargar nuevos datos (UPSERT)
-        db.table("productos").upsert(productos_a_procesar)
+            # 3. Cargar nuevos datos (UPSERT)
+            db.table("productos").upsert(productos_a_procesar)
+        except Exception:
+            deshacer_ultima_actualizacion()
+            raise
 
         return f"✨ Importación exitosa.\nSe procesaron {len(productos_a_procesar)} productos."
 
@@ -70,6 +160,22 @@ def montar_interfaz(parent):
             ventana.proveedor_map = {p['nombre']: p['id'] for p in resp.data}
             combo_proveedores['values'] = nombres
         except: pass
+
+    def cargar_valores_proveedor(_=None):
+        """Muestra los valores guardados del proveedor para no pisarlos con los por defecto."""
+        pid = ventana.proveedor_map.get(combo_proveedores.get())
+        if not pid: return
+        conn = _conexion()
+        try:
+            r = conn.execute("SELECT descuento_global, incremento_global FROM proveedores WHERE id = ?", (pid,)).fetchone()
+            c = conn.execute("SELECT coeficiente_ganancia FROM productos WHERE proveedor_id = ? "
+                             "ORDER BY (estado = 'ACTIVO') DESC LIMIT 1", (pid,)).fetchone()
+        finally:
+            conn.close()
+        for ent, val in ((entry_desc, (r[0] or 0) * 100 if r else 0), (entry_inc, (r[1] or 0) * 100 if r else 0),
+                         (entry_coef, c[0] if c else 1.6)):
+            ent.delete(0, tk.END)
+            ent.insert(0, f"{val:g}")
 
     def seleccionar_archivo():
         path = filedialog.askopenfilename(filetypes=[("Archivos Excel", "*.xlsx")])
@@ -98,21 +204,42 @@ def montar_interfaz(parent):
         if not confirmar: return
 
         try:
-            # 1. Actualizar el proveedor
-            db.ejecutar_consulta("""
-                UPDATE proveedores SET descuento_global = %s, incremento_global = %s, 
-                fecha_modif_coeficiente = CURRENT_DATE WHERE id = %s
-            """, (desc, inc, proveedor_id))
+            snap_id = guardar_snapshot(proveedor_id, f"Coeficientes (desc {desc*100:g}%, inc {inc*100:g}%, coef {coef:g})")
+            # Una sola transacción: o se aplica todo o nada
+            conn = _conexion()
+            try:
+                conn.execute("""
+                    UPDATE proveedores SET descuento_global = ?, incremento_global = ?, 
+                    fecha_modif_coeficiente = CURRENT_DATE WHERE id = ?
+                """, (desc, inc, proveedor_id))
+                conn.execute("UPDATE productos SET coeficiente_ganancia = ? WHERE proveedor_id = ?", (coef, proveedor_id))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                descartar_snapshot(snap_id)
+                raise
+            finally:
+                conn.close()
 
-            # 2. Actualizar el coeficiente de TODOS sus productos activos
-            db.ejecutar_consulta("""
-                UPDATE productos SET coeficiente_ganancia = %s 
-                WHERE proveedor_id = %s AND estado = 'ACTIVO'
-            """, (coef, proveedor_id))
-
-            messagebox.showinfo("Éxito", f"Coeficientes de {prov} actualizados correctamente en Supabase.")
+            messagebox.showinfo("Éxito", f"Coeficientes de {prov} actualizados correctamente.")
+            cargar_valores_proveedor()
         except Exception as e:
             messagebox.showerror("Error", f"No se pudo actualizar: {e}")
+
+    def deshacer():
+        ult = ultima_actualizacion()
+        if not ult:
+            messagebox.showinfo("Deshacer", "No hay actualizaciones para deshacer.")
+            return
+        _, fecha, descripcion, nombre = ult
+        if not messagebox.askyesno("Deshacer", f"¿Deshacer la última actualización?\n\nProveedor: {nombre}\n{descripcion}\nFecha: {fecha}"):
+            return
+        try:
+            res = deshacer_ultima_actualizacion()
+            messagebox.showinfo("Deshacer", f"Actualización deshecha. {res}")
+            cargar_valores_proveedor()
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudo deshacer: {e}")
 
     def iniciar():
         prov = combo_proveedores.get()
@@ -145,6 +272,7 @@ def montar_interfaz(parent):
     
     combo_proveedores = ttk.Combobox(ventana, font=st.FONT_INPUT, state="readonly")
     combo_proveedores.pack(fill="x", pady=5)
+    combo_proveedores.bind("<<ComboboxSelected>>", cargar_valores_proveedor)
 
     f = tk.Frame(ventana, bg=st.BG_CARD, padx=15, pady=15)
     f.pack(fill="x", pady=10)
@@ -181,6 +309,9 @@ def montar_interfaz(parent):
 
     btn_solo_coef = tk.Button(ventana, text="⚡ Actualizar Solo Coeficientes (Sin Excel)", command=actualizar_solo_coeficientes, **st.estilo_boton(st.ACCENT))
     btn_solo_coef.pack(fill="x", pady=5)
+
+    btn_deshacer = tk.Button(ventana, text="↩ Deshacer última actualización", command=deshacer, **st.estilo_boton(st.ACCENT))
+    btn_deshacer.pack(fill="x", pady=5)
 
     cargar_proveedores()
     return ventana
