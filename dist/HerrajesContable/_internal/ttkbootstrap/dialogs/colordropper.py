@@ -1,7 +1,45 @@
 """Screen color picker (dropper) dialog for ttkbootstrap.
 
-Captures a screenshot and shows a magnified view so the user can click anywhere
-on screen to pick a color, returned as RGB/HSL/HEX. Windows and Linux only.
+This module provides a color dropper tool that allows users to select colors
+directly from anywhere on the screen. It captures a screenshot and displays
+a magnified view to help with precise color selection.
+
+Classes:
+    ColorDropperDialog: Interactive screen color picker widget
+    ColorChoice: Named tuple containing selected color in multiple formats
+
+Features:
+    - Click anywhere on screen to select color
+    - Magnified zoom window for precise selection
+    - Mouse wheel zoom in/out control
+    - Returns color in RGB, HSL, and HEX formats
+    - Cross-platform support (Windows and Linux only)
+
+Platform Support:
+    - Windows: Fully supported
+    - Linux: Fully supported
+    - macOS: NOT SUPPORTED (ImageGrab limitation)
+
+Known Issues:
+    High-DPI displays may require application to run in high-DPI mode for
+    accurate color selection. On Windows, this is handled automatically.
+    See: https://stackoverflow.com/questions/25467288
+
+Example:
+    ```python
+    from ttkbootstrap.dialogs.colordropper import ColorDropperDialog
+
+    # Create color dropper
+    dropper = ColorDropperDialog()
+    dropper.show()
+
+    # Get selected color
+    color = dropper.result.get()
+    if color:
+        print(f"Selected: {color.hex}")
+        print(f"RGB: {color.rgb}")
+        print(f"HSL: {color.hsl}")
+    ```
 """
 import tkinter as tk
 from collections import namedtuple
@@ -11,14 +49,10 @@ from PIL import ImageGrab, ImageTk
 from PIL.Image import Resampling
 
 import ttkbootstrap as ttk
-from ttkbootstrap import utils
+from ttkbootstrap import colorutils, utility
 from ttkbootstrap.constants import *
-from ttkbootstrap.internal import wheel
 
 ColorChoice = namedtuple('ColorChoice', 'rgb hsl hex')
-
-# trackpad pixels per zoom step -- one notch's worth of gesture
-_ZOOM_STEP_PIXELS = 40
 
 
 class ColorDropperDialog:
@@ -33,17 +67,17 @@ class ColorDropperDialog:
 
     This widget is implemented for **Windows** and **Linux** only.
 
-    Warning:
+    ![](../../assets/dialogs/color-dropper.png)       
+
+    !!! warning "high resolution displays"
         This widget may not function properly on high resolution
         displays if you are not using the application in high
         resolution mode. This is enabled automatically on Windows.
     """
 
     def __init__(self) -> None:
-        """Initialize the dropper with no active toplevel and an empty result."""
         self.toplevel: Optional[ttk.Toplevel] = None
         self.result: ttk.Variable = ttk.Variable()
-        self._touchpad = wheel.PixelAccumulator()
 
     def build_screenshot_canvas(self) -> None:
         """Build the screenshot canvas"""
@@ -58,10 +92,10 @@ class ColorDropperDialog:
     def build_zoom_toplevel(self, master: tk.Misc) -> None:
         """Build the toplevel widget that shows the zoomed version of
         the pixels underneath the mouse cursor."""
-        height = utils.scale_size(self.toplevel, 100)
-        width = utils.scale_size(self.toplevel, 100)
-        text_xoffset = utils.scale_size(self.toplevel, 50)
-        text_yoffset = utils.scale_size(self.toplevel, 50)
+        height = utility.scale_size(self.toplevel, 100)
+        width = utility.scale_size(self.toplevel, 100)
+        text_xoffset = utility.scale_size(self.toplevel, 50)
+        text_yoffset = utility.scale_size(self.toplevel, 50)
         toplevel = ttk.Toplevel(master=master)
         toplevel.transient(master=master)
         if self.toplevel and self.toplevel.winsys == 'x11':
@@ -78,34 +112,28 @@ class ColorDropperDialog:
         self.zoom_canvas.pack(fill=BOTH, expand=YES)
         self.zoom_toplevel = toplevel
 
-    def _apply_zoom(self, steps: int) -> None:
-        """Zoom by whole steps, keeping the magnification at 1x or more."""
-        level = max(1, self.zoom_level - steps)
-        if level != self.zoom_level:
-            self.zoom_level = level
-            self.on_mouse_motion()
-
     def on_mouse_wheel(self, event: tk.Event) -> None:
-        """Zoom in and out on the image underneath the mouse"""
-        self._apply_zoom(round(wheel.wheel_notches(self.toplevel, event)))
-
-    def on_touchpad_scroll(self, event: tk.Event) -> None:
-        """Zoom in and out in response to a precise-delta gesture.
-
-        A trackpad reports pixels roughly sixty times a second, so they are
-        accumulated into whole zoom steps rather than spent as they arrive.
+        """Zoom in and out on the image underneath the mouse
+        TODO Cross platform testing needed
         """
-        _, dy = wheel.precise_deltas(event)
-        if dy:
-            self._apply_zoom(self._touchpad.add(0, dy, 1, _ZOOM_STEP_PIXELS)[1])
+        if self.toplevel and self.toplevel.winsys.lower() == 'win32':
+            delta = -int(event.delta / 120)
+        elif self.toplevel and self.toplevel.winsys.lower() == 'aqua':
+            delta = -event.delta
+        elif event.num == 4:
+            delta = -1
+        elif event.num == 5:
+            delta = 1
+        self.zoom_level += delta
+        self.on_mouse_motion()
 
     def on_left_click(self, _: tk.Event) -> Optional[ColorChoice]:
         """Capture the color underneath the mouse cursor and destroy
         the toplevel widget"""
         # add logic here to capture the image color
         hx = self.get_hover_color()
-        hsl = utils.color_to_hsl(hx)
-        rgb = utils.color_to_rgb(hx)
+        hsl = colorutils.color_to_hsl(hx)
+        rgb = colorutils.color_to_rgb(hx)
         self.result.set(ColorChoice(rgb, hsl, hx))
         if self.toplevel:
             self.toplevel.destroy()
@@ -141,7 +169,7 @@ class ColorDropperDialog:
         self.zoom_image: ImageTk.PhotoImage = ImageTk.PhotoImage(self.zoom_data)
         self.zoom_canvas.itemconfig('image', image=self.zoom_image)
         hover_color = self.get_hover_color()
-        contrast_color = utils.contrast_color(hover_color, 'hex')
+        contrast_color = colorutils.contrast_color(hover_color, 'hex')
         self.zoom_canvas.itemconfig('indicator', fill=contrast_color)
 
     def get_hover_color(self) -> str:
@@ -150,7 +178,7 @@ class ColorDropperDialog:
         x = x1 + (x2 - x1) // 2
         y = y1 + (y2 - y2) // 2
         r, g, b = self.zoom_data.getpixel((x, y))
-        hx = utils.color_to_hex((r, g, b))
+        hx = colorutils.color_to_hex((r, g, b))
         return hx
 
     def show(self) -> None:
@@ -164,21 +192,21 @@ class ColorDropperDialog:
         self.toplevel.bind("<Button-1>", self.on_left_click, "+")
         self.toplevel.bind("<Button-3>", self.on_right_click, "+")
 
-        for seq in wheel.wheel_sequences(self.toplevel):
-            self.toplevel.bind(seq, self.on_mouse_wheel, "+")
-        if wheel.has_touchpad_scroll():
-            self.toplevel.bind(
-                wheel.TOUCHPAD_SCROLL, self.on_touchpad_scroll, "+")
+        if self.toplevel.winsys.lower() == 'x11':
+            self.toplevel.bind("<Button-4>", self.on_mouse_wheel, "+")
+            self.toplevel.bind("<Button-5>", self.on_mouse_wheel, "+")
+        else:
+            self.toplevel.bind("<MouseWheel>", self.on_mouse_wheel, "+")
 
         # initial snip setup
         self.zoom_level: int = 2
         self.zoom_toplevel: Optional[ttk.Toplevel] = None
         self.zoom_data: Any = None
         self.zoom_image: Optional[ImageTk.PhotoImage] = None
-        self.zoom_height: int = utils.scale_size(self.toplevel, 100)
-        self.zoom_width: int = utils.scale_size(self.toplevel, 100)
-        self.zoom_xoffset: int = utils.scale_size(self.toplevel, 10)
-        self.zoom_yoffset: int = utils.scale_size(self.toplevel, 10)
+        self.zoom_height: int = utility.scale_size(self.toplevel, 100)
+        self.zoom_width: int = utility.scale_size(self.toplevel, 100)
+        self.zoom_xoffset: int = utility.scale_size(self.toplevel, 10)
+        self.zoom_yoffset: int = utility.scale_size(self.toplevel, 10)
 
         self.build_zoom_toplevel(self.toplevel)
         self.toplevel.grab_set()

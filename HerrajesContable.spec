@@ -41,7 +41,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=['img/avocado.ico'],
+    icon=['img\\avocado.ico'],
 )
 coll = COLLECT(
     exe,

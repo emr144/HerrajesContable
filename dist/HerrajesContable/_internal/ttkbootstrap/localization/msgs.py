@@ -1,8 +1,53 @@
 """Pre-defined message translations for ttkbootstrap localization.
 
-Built-in translations for common UI strings (dialog buttons, actions, months and
-weekdays, font-dialog labels) across the supported locales, loaded into the
-`MessageCatalog` when the localization system initializes.
+This module contains built-in translations for common UI strings used throughout
+ttkbootstrap widgets and dialogs. Translations are provided for multiple languages
+and automatically loaded when the localization system initializes.
+
+Classes:
+    LocaleMsgs: Helper class for loading locale-specific message translations
+
+Functions:
+    initialize_localities: Load all custom message files into MessageCatalog
+
+Supported Languages:
+    - Czech (cs)
+    - German (de)
+    - Spanish (es)
+    - French (fr)
+    - Italian (it)
+    - Japanese (ja)
+    - Korean (ko)
+    - Dutch (nl)
+    - Polish (pl)
+    - Portuguese (pt)
+    - Russian (ru)
+    - Turkish (tr)
+    - Chinese Simplified (zh_cn)
+    - Chinese Traditional (zh_tw)
+    - And more...
+
+Common Translated Strings:
+    - Dialog buttons: OK, Cancel, Yes, No, Close, etc.
+    - Actions: Submit, Delete, Add, Remove, etc.
+    - Navigation: Next, Previous, Continue, etc.
+    - Font dialog: Family, Weight, Slant, Size, etc.
+    - Months and days of the week
+    - Common verbs and UI labels
+
+Example:
+    Translations are used automatically by ttkbootstrap dialogs:
+    ```python
+    from ttkbootstrap.dialogs import Messagebox
+    from ttkbootstrap.localization import MessageCatalog
+
+    # Set locale to German
+    MessageCatalog.locale('de')
+
+    # Dialog buttons automatically display in German
+    Messagebox.ok("Dies ist eine Nachricht")  # "OK" button shows as "OK"
+    Messagebox.yesno("Fortfahren?")  # "Yes"/"No" show as "Ja"/"Nein"
+    ```
 """
 from ttkbootstrap.localization.msgcat import MessageCatalog
 
@@ -1404,104 +1449,5 @@ MESSAGES.append(
         ("Fr", "Pet"),
         ("Sa", "Sob"),
         ("Su", "Ned"),
-    )
-)
-
-MESSAGES.append(
-    LocaleMsgs(
-        # Italian
-        "it",
-        ("OK", "OK"),
-        ("Ok", "Ok"),
-        ("Retry", "Riprova"),
-        ("Delete", "Elimina"),
-        ("Next", "Avanti"),
-        ("Prev", "Indietro"),
-        ("Yes", "Sì"),
-        ("No", "No"),
-        ("Open", "Apri"),
-        ("Close", "Chiudi"),
-        ("Add", "Aggiungi"),
-        ("Remove", "Rimuovi"),
-        ("Submit", "Conferma"),
-        ("Family", "Famiglia"),
-        ("Weight", "Peso"),
-        ("Slant", "Inclinazione"),
-        ("Effects", "Effetti"),
-        ("Preview", "Anteprima"),
-        ("Size", "Dimensione"),
-        ("Should be of data type", "Deve essere di tipo"),
-        ("Invalid data type", "Tipo di dato non valido"),
-        ("Number cannot be greater than", "Il numero non può essere maggiore di"),
-        ("Number cannot be less than", "Il numero non può essere minore di"),
-        ("Select an item from the list", "Seleziona un elemento dalla lista"),
-        ("Out of range", "Fuori intervallo"),
-        ("Previous", "Precedente"),
-        ("The quick brown fox jumps over the lazy dog.", "The quick brown fox jumps over the lazy dog."),
-        ("Font Selector", "Selettore carattere"),
-        ("normal", "normale"),
-        ("bold", "grassetto"),
-        ("roman", "tondo"),
-        ("italic", "corsivo"),
-        ("underline", "sottolineato"),
-        ("overstrike", "barrato"),
-        ("Color Chooser", "Selettore colore"),
-        ("Advanced", "Avanzate"),
-        ("Themed", "Tema"),
-        ("Standard", "Standard"),
-        ("Current", "Corrente"),
-        ("New", "Nuovo"),
-        ("Hue", "Tonalità"),
-        ("Sat", "Satur."),
-        ("Lum", "Lum."),
-        ("Hex", "Esadec."),
-        ("Red", "Rosso"),
-        ("Green", "Verde"),
-        ("Blue", "Blu"),
-        ("color dropper", "Contagocce"),
-        ("Cancel", "Annulla"),
-        ("Search", "Cerca"),
-        ("Page", "Pagina"),
-        ("of", "di"),
-        ("⎌", "↺"),
-        ("Reset table", "Reimposta tabella"),
-        ("Columns", "Colonne"),
-        ("Move", "Sposta"),
-        ("Align", "Allinea"),
-        ("Hide column", "Nascondi colonna"),
-        ("Delete column", "Elimina colonna"),
-        ("Show All", "Mostra tutto"),
-        ("Move to left", "Sposta a sinistra"),
-        ("Move to right", "Sposta a destra"),
-        ("Move to first", "Sposta all'inizio"),
-        ("Move to last", "Sposta alla fine"),
-        ("Align left", "Allinea a sinistra"),
-        ("Align center", "Allinea al centro"),
-        ("Align right", "Allinea a destra"),
-        ("Sort", "Ordina"),
-        ("Filter", "Filtra"),
-        ("Export", "Esporta"),
-        ("Delete selected rows", "Elimina righe selezionate"),
-        ("Sort Ascending", "Ordine crescente"),
-        ("Sort Descending", "Ordine decrescente"),
-        ("Clear filters", "Rimuovi filtri"),
-        ("Filter by cell's value", "Filtra per valore della cella"),
-        ("Hide select rows", "Nascondi righe selezionate"),
-        ("Show only select rows", "Mostra solo righe selezionate"),
-        ("Export all records", "Esporta tutti i record"),
-        ("Export current page", "Esporta pagina corrente"),
-        ("Export current selection", "Esporta selezione corrente"),
-        ("Export records in filter", "Esporta record filtrati"),
-        ("Move up", "Sposta su"),
-        ("Move down", "Sposta giù"),
-        ("Move to top", "Sposta in alto"),
-        ("Move to bottom", "Sposta in basso"),
-        ("Mo", "Lu"),
-        ("Tu", "Ma"),
-        ("We", "Me"),
-        ("Th", "Gi"),
-        ("Fr", "Ve"),
-        ("Sa", "Sa"),
-        ("Su", "Do")
     )
 )

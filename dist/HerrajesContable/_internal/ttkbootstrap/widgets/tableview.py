@@ -1,7 +1,58 @@
-"""Table view widget for ttkbootstrap.
+"""Table view widget with sorting, searching, and pagination for ttkbootstrap.
 
-A `ttk.Treeview`-based table with column sorting, row striping, pagination,
-searching, and data loading from lists, dicts, or CSV files.
+This module provides a powerful table widget built on top of ttk.Treeview with
+enhanced features like column sorting, row striping, pagination, searching,
+and data loading from various sources.
+
+Classes:
+    TableColumn: Represents a column in the Tableview
+    Tableview: Enhanced treeview widget for displaying tabular data
+
+Features:
+    - Automatic column sorting with visual indicators
+    - Row striping for better readability
+    - Pagination with configurable page size
+    - Column-specific searching
+    - Loading data from lists, dicts, CSV files
+    - Row selection with callback events
+    - Autofit columns and autoalign numeric data
+    - Localization support for date formatting
+
+Example:
+    ```python
+    import ttkbootstrap as ttk
+    from ttkbootstrap.tableview import Tableview
+
+    app = ttk.Window()
+
+    # Define column structure
+    coldata = [
+        {"text": "Name", "stretch": False},
+        {"text": "Age", "stretch": False},
+        {"text": "Email", "stretch": True}
+    ]
+
+    # Define row data
+    rowdata = [
+        ["John Doe", 28, "john@example.com"],
+        ["Jane Smith", 35, "jane@example.com"],
+        ["Bob Wilson", 42, "bob@example.com"],
+    ]
+
+    # Create tableview
+    tv = Tableview(
+        master=app,
+        coldata=coldata,
+        rowdata=rowdata,
+        paginated=True,
+        searchable=True,
+        bootstyle="primary",
+        stripecolor=(None, None),
+    )
+    tv.pack(fill="both", expand=True, padx=10, pady=10)
+
+    app.mainloop()
+    ```
 """
 import tkinter as tk
 from datetime import datetime
@@ -10,10 +61,9 @@ from tkinter import font
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
 import ttkbootstrap as ttk
-from ttkbootstrap import utils
+from ttkbootstrap import utility
 from ttkbootstrap.constants import *
 from ttkbootstrap.localization import MessageCatalog
-from ttkbootstrap.style._compat import warn_deprecated
 
 UPARROW = "⬆"
 DOWNARROW = "⬇"
@@ -42,7 +92,7 @@ class TableColumn:
             tableview (Tableview):
                 The parent tableview object.
 
-            cid (int):
+            cid (str):
                 The column id.
 
             text (str):
@@ -422,7 +472,50 @@ class Tableview(ttk.Frame):
     The object has a right-click menu on the header and the cells that
     allow you to configure various settings.
 
-    See the :doc:`Tableview widget page </widgets/tableview>` for usage examples.
+    ![](../../assets/widgets/tableview-1.png)
+    ![](../../assets/widgets/tableview-2.png)
+
+    Examples:
+
+        Adding data with the constructor
+        ```python
+        import ttkbootstrap as ttk
+        from ttkbootstrap.tableview import Tableview
+        from ttkbootstrap.constants import *
+
+        app = ttk.Window()
+        colors = app.style.colors
+
+        coldata = [
+            {"text": "LicenseNumber", "stretch": False},
+            "CompanyName",
+            {"text": "UserCount", "stretch": False},
+        ]
+
+        rowdata = [
+            ('A123', 'IzzyCo', 12),
+            ('A136', 'Kimdee Inc.', 45),
+            ('A158', 'Farmadding Co.', 36)
+        ]
+
+        dt = Tableview(
+            master=app,
+            coldata=coldata,
+            rowdata=rowdata,
+            paginated=True,
+            searchable=True,
+            bootstyle=PRIMARY,
+            stripecolor=(colors.light, None),
+        )
+        dt.pack(fill=BOTH, expand=YES, padx=10, pady=10)
+
+        app.mainloop()
+        ```
+
+        Add data with methods
+        ```python
+        dt.insert_row('end', ['Marzale LLC', 26])
+        ```
     """
 
     def __init__(
@@ -451,16 +544,16 @@ class Tableview(ttk.Frame):
                 The parent widget.
 
             bootstyle (str):
-                A color keyword used to set the color of the table headers,
-                selection, and other accents. Available options include ->
-                primary, secondary, success, info, warning, danger, dark,
-                light.
+                A style keyword used to set the focus color of the entry
+                and the background color of the date button. Available
+                options include -> primary, secondary, success, info,
+                warning, danger, dark, light.
 
             coldata (list[str | dict]):
                 An iterable containing either the heading name or a
                 dictionary of column settings. Configurable settings
                 include >> text, image, command, anchor, width, minwidth,
-                stretch. Also see `Tableview.insert_column`.
+                maxwidth, stretch. Also see `Tableview.insert_column`.
 
             rowdata (List):
                 An iterable of row data. The lenth of each row of data
@@ -537,6 +630,16 @@ class Tableview(ttk.Frame):
                 The callback receives a list of selected TableRow objects as its argument.
                 When no rows are selected, the callback receives an empty list.
 
+                Example:
+                ```python
+                def handle_selection(selected_rows):
+                    print(f"Selected {len(selected_rows)} rows")
+                    for row in selected_rows:
+                        print(row.values)
+
+                tableview = Tableview(master, on_select=handle_selection, ...)
+                ```
+
             iid_field (Union[int, str, None]):
                 Optional column index or header name to use as the unique identifier (iid)
                 for each row. If specified as an integer, it represents the column index.
@@ -544,6 +647,23 @@ class Tableview(ttk.Frame):
                 the value from this field will be used as the row's iid instead of the
                 auto-generated iid. This is useful when you have a natural key field like
                 an ID or unique code that you want to use for row identification.
+
+                Example:
+                ```python
+                # Using column index
+                tableview = Tableview(
+                    coldata=["ID", "Name", "Age"],
+                    rowdata=[[1, "Alice", 25], [2, "Bob", 30]],
+                    iid_field=0  # Use first column (ID) as iid
+                )
+
+                # Using column name
+                tableview = Tableview(
+                    coldata=["ID", "Name", "Age"],
+                    rowdata=[[1, "Alice", 25], [2, "Bob", 30]],
+                    iid_field="ID"  # Use ID column as iid
+                )
+                ```
         """
         super().__init__(master)
         self._tablecols = []
@@ -644,7 +764,7 @@ class Tableview(ttk.Frame):
 
     def configure(self, cnf=None, **kwargs) -> Union[Any, None]:
         """Configure the internal `Treeview` widget. If cnf is provided,
-        the option's configure spec is returned. Otherwise the widget is
+        value of the option is return. Otherwise the widget is
         configured via kwargs.
 
         Parameters:
@@ -654,76 +774,21 @@ class Tableview(ttk.Frame):
 
             **kwargs (Dict):
                 Optional keyword arguments used to configure the internal
-                Treeview widget. Options the Treeview does not accept are
-                applied to the container frame.
+                Treeview widget.
 
         Returns:
 
             Union[Any, None]:
-                The configure spec of cnf, the full option dict for a
-                no-argument call, or None after a set.
+                The value of cnf or None.
         """
-        if isinstance(cnf, dict):
-            kwargs = {**cnf, **kwargs}
-            cnf = None
-        if "pagesize" in kwargs:
-            pagesize: int = kwargs.pop("pagesize")
-            self._pagesize.set(value=pagesize)
-            if cnf is None and not kwargs:
-                return None
-        if cnf == "pagesize":
-            return ("pagesize", "pagesize", "Pagesize", None, self._pagesize.get())
-        if cnf in ("style", "class"):
-            # the wrapper frame's own identity (the theme walk reads style)
-            return super().configure(cnf)
         try:
-            result = self.view.configure(cnf, **kwargs)
-        except tk.TclError:
-            result = super().configure(cnf, **kwargs)
-        if cnf is None and not kwargs and result is not None:
-            # no-arg query: merge the custom option into the full dict
-            result["pagesize"] = (
-                "pagesize", "pagesize", "Pagesize", None, self._pagesize.get()
-            )
-        return result
+            if "pagesize" in kwargs:
+                pagesize: int = kwargs.pop("pagesize")
+                self._pagesize.set(value=pagesize)
 
-    def cget(self, cnf) -> Any:
-        """Return the current value of an option, matching `configure`'s
-        routing: the custom `pagesize`, then the internal `Treeview`,
-        falling back to the container frame.
-
-        Parameters:
-
-            cnf (str):
-                The option to query.
-
-        Returns:
-
-            Any:
-                The value of the option.
-        """
-        if cnf == "pagesize":
-            return self._pagesize.get()
-        if cnf in ("style", "class"):
-            # the wrapper frame's own identity (the theme walk reads style)
-            return super().cget(cnf)
-        try:
-            return self.view.cget(cnf)
-        except tk.TclError:
-            return super().cget(cnf)
-
-    # tkinter binds `__getitem__ = cget` at function level, so the inherited
-    # subscript forms bypass the overrides above; route them explicitly.
-    def __getitem__(self, key: str) -> Any:
-        if key in ("bootstyle", "style"):
-            return super().__getitem__(key)
-        return self.cget(key)
-
-    def __setitem__(self, key: str, value: Any) -> None:
-        if key in ("bootstyle", "style"):
-            super().__setitem__(key, value)
-            return
-        self.configure(**{key: value})
+            self.view.configure(cnf, **kwargs)
+        except:
+            super().configure(cnf, **kwargs)
 
     # DATA HANDLING
 
@@ -735,10 +800,10 @@ class Tableview(ttk.Frame):
         method. You may use a mixture of string and dictionary in
         the list of coldata.
 
-        Warning:
-            Existing table data will be erased: this method completely
-            rebuilds the underlying table with the new column and row
-            data, and any existing data is lost.
+        !!!warning "Existing table data will be erased.
+            This method will completely rebuild the underlying table
+            with the new column and row data. Any existing data will
+            be lost.
 
         Parameters:
 
@@ -816,7 +881,8 @@ class Tableview(ttk.Frame):
 
         # validate the index
         if len(values) == 0:
-            raise ValueError("Cannot insert a row with no values.")
+            print('[TableView] Cannot insert. No values found.')
+            return None
         if index == END:
             index = -1
         elif index > rowcount - 1:
@@ -834,7 +900,7 @@ class Tableview(ttk.Frame):
         return record
 
     def insert_rows(self, index, rowdata):
-        """Insert row after index for each row in rowdata. If index does
+        """Insert row after index for each row in *row. If index does
         not exist then the records are appended to the end of the table.
         You can also use the string 'end' to append records at the end
         of the table.
@@ -853,6 +919,12 @@ class Tableview(ttk.Frame):
 
             rowdata (list[Any, list]):
                 A list of row values to be inserted into the table.
+
+        Examples:
+
+            ```python
+            Tableview.insert_rows('end', ['one', 1], ['two', 2])
+            ```
         """
         if len(rowdata) == 0:
             return
@@ -886,7 +958,7 @@ class Tableview(ttk.Frame):
                 position is used.
         """
         if cid is not None:
-            column: TableColumn = self.cidmap.get(int(cid))
+            column: TableColumn = self.cidmap(int(cid))
             column.delete()
 
         elif index is not None and visible:
@@ -902,12 +974,15 @@ class Tableview(ttk.Frame):
         of the columns in the table from left to right starting with
         index 0.
 
-        Warning:
-            This method calls `delete_column` for each column in the
-            list, and `delete_column` removes the value from every
-            record — with many records this can be slow. To change the
-            table's structure dramatically, `build_table_data` is
-            usually the better tool.
+        !!!Warning "Use this method with caution!
+            This method may or may not suffer performance issues.
+            Internally, this method calls the `delete_column` method
+            on each column specified in the list. The `delete_column`
+            method deletes the related column from each record in
+            the table data. So, if there are a lot of records this
+            could be problematic. It may be more beneficial to use
+            the `build_table_data` if you plan on changing the
+            structure of the table dramatically.
 
         Parameters:
 
@@ -1161,26 +1236,6 @@ class Tableview(ttk.Frame):
                 row.show(False)
             self._viewdata.append(row)
 
-        self._update_pagination_state()
-
-    def _update_pagination_state(self):
-        """Enable/disable the navigation buttons at the page boundaries.
-
-        Called from `load_table_data` (the single funnel that refreshes the
-        page index/limit): first/prev disable on page one, next/last on the
-        last page. The ghost buttons' disabled foreground mutes their glyph.
-        """
-        if not self._paginated:
-            return
-        pageindex = self._pageindex.get()
-        pagelimit = self._pagelimit.get()
-        at_first = pageindex <= 1
-        at_last = pageindex >= pagelimit
-        self._pagefirst.configure(state=DISABLED if at_first else NORMAL)
-        self._pageprev.configure(state=DISABLED if at_first else NORMAL)
-        self._pagenext.configure(state=DISABLED if at_last else NORMAL)
-        self._pagelast.configure(state=DISABLED if at_last else NORMAL)
-
     def fill_empty_columns(self, fillvalue=""):
         """Fill empty columns with the fillvalue.
 
@@ -1209,8 +1264,8 @@ class Tableview(ttk.Frame):
     # CONFIGURATION
 
     def get_columns(self) -> list[TableColumn]:
-        """Deprecated alias for the :attr:`tablecolumns` property."""
-        warn_deprecated("Tableview.get_columns()", "the tablecolumns property")
+        """Returns a list of all column objects. Same as using the
+        `Tableview.tablecolumns` property."""
         return self._tablecols
 
     def get_column(
@@ -1502,16 +1557,28 @@ class Tableview(ttk.Frame):
                 the specified columns. Column names should match the headertext
                 of the desired columns. If no columns are specified, searches
                 all columns.
+
+        Examples:
+
+            Search all columns:
+            ```python
+            tableview.search_table_data("example")
+            tableview.search_table_data(12345)  # Search for numeric value
+            ```
+
+            Search specific columns:
+            ```python
+            tableview.search_table_data("example", "CompanyName")
+            tableview.search_table_data(100, "Price", "Quantity")
+            ```
         """
+        import re
+
         if criteria is None or (isinstance(criteria, str) and not criteria):
             self.reset_row_filters()
             return
 
-        # A plain case-insensitive substring test (``needle in haystack``) is a
-        # literal match, so it is inherently special-character safe and, at the
-        # million-row scale a paginated table is built for, several times faster
-        # than driving ``re.search`` per cell for what is not a regex query.
-        needle = str(criteria).lower()
+        search_text = str(criteria)
 
         # Get column indices if specified
         column_indices = None
@@ -1523,28 +1590,30 @@ class Tableview(ttk.Frame):
                         column_indices.append(col.tableindex)
                         break
 
+        # Escape special regex characters for literal search
+        search_text_escaped = re.escape(search_text.lower())
+
         self._filtered = True
-        filtered = self.tablerows_filtered
-        filtered.clear()
+        self.tablerows_filtered.clear()
         self.unload_table_data()
 
         for row in self.tablerows:
-            values = row.values
             if column_indices:
                 # Search specific columns
                 for col_index in column_indices:
                     try:
-                        if needle in str(values[col_index]).lower():
-                            filtered.append(row)
+                        col_value = str(row.values[col_index]).lower()
+                        if search_text_escaped in col_value:
+                            self.tablerows_filtered.append(row)
                             break
                     except IndexError:
                         # Column doesn't exist in this row
                         pass
             else:
                 # Search all columns
-                for col in values:
-                    if needle in str(col).lower():
-                        filtered.append(row)
+                for col in row.values:
+                    if search_text_escaped in str(col).lower():
+                        self.tablerows_filtered.append(row)
                         break
 
         self._rowindex.set(0)
@@ -1561,6 +1630,10 @@ class Tableview(ttk.Frame):
         """Remove all column level filters; unhide all columns."""
         cols = [col.cid for col in self.tablecolumns]
         self.view.configure(displaycolumns=cols)
+
+    def reset_row_sort(self):
+        """Display all table rows by original insert index"""
+        ...
 
     def reset_column_sort(self):
         """Display all columns by original insert index"""
@@ -1696,7 +1769,7 @@ class Tableview(ttk.Frame):
             column: TableColumn = self.cidmap.get(cid)
             column.hide()
 
-    def show_selected_column(self, event=None, cid=None):
+    def unhide_selected_column(self, event=None, cid=None):
         """Attach the selected column to the tableview. This method
         may be triggered by a window event or by specifying the column
         id. The column is reinserted at the index in the original data
@@ -1717,13 +1790,6 @@ class Tableview(ttk.Frame):
         elif cid is not None:
             column = self.cidmap.get(cid)
             column.show()
-
-    def unhide_selected_column(self, event=None, cid=None):
-        """Deprecated alias for :meth:`show_selected_column`."""
-        warn_deprecated(
-            "Tableview.unhide_selected_column", "show_selected_column"
-        )
-        return self.show_selected_column(event=event, cid=cid)
 
     # DATA EXPORT
 
@@ -1870,7 +1936,7 @@ class Tableview(ttk.Frame):
         self.unload_table_data()
         self.load_table_data()
 
-    def move_selected_row_down(self):
+    def move_row_down(self):
         """Move the selected rows down one position in the dataset"""
         selected = self.view.selection()
         if len(selected) == 0:
@@ -1895,11 +1961,6 @@ class Tableview(ttk.Frame):
         # refresh the table data
         self.unload_table_data()
         self.load_table_data()
-
-    def move_row_down(self):
-        """Deprecated alias for :meth:`move_selected_row_down`."""
-        warn_deprecated("Tableview.move_row_down", "move_selected_row_down")
-        return self.move_selected_row_down()
 
     # COLUMN MOVEMENT
 
@@ -2058,7 +2119,7 @@ class Tableview(ttk.Frame):
     def autofit_columns(self):
         """Autofit all columns in the current view"""
         f = font.nametofont("TkDefaultFont")
-        pad = utils.scale_size(self, 20)
+        pad = utility.scale_size(self, 20)
         col_widths = []
 
         # measure header sizes
@@ -2247,58 +2308,14 @@ class Tableview(ttk.Frame):
     def _column_sort_header_reset(self):
         """Remove the sort character from the column headers"""
         for col in self.tablecolumns:
-            self.view.heading(col.cid, text=col.headertext, image="")
-        self._sorted_cid = None
-
-    def _resolve_heading_foreground(self) -> str:
-        """The Treeview heading foreground, for tinting the sort icon."""
-        ttkstyle = self.view.cget("style") or "Treeview"
-        for name in (f"{ttkstyle}.Heading", "Treeview.Heading", ttkstyle):
-            fg = self.view.tk.call("ttk::style", "lookup", name, "-foreground")
-            if fg:
-                return str(fg)
-        return "black"
-
-    def _sort_icon(self, ascending: bool):
-        """A ``sort-up``/``sort-down`` glyph rendered in the heading color.
-
-        Re-rendered when the heading foreground changes (theme switch).
-        """
-        fg = self._resolve_heading_foreground()
-        if getattr(self, "_sort_icon_fg", None) != fg:
-            self._sort_icon_fg = fg
-            self._sort_icon_up = self._render_sort_icon("sort-up", fg)
-            self._sort_icon_down = self._render_sort_icon("sort-down", fg)
-        return self._sort_icon_up if ascending else self._sort_icon_down
-
-    def _render_sort_icon(self, name: str, fg: str):
-        """Render the sort glyph with leading transparent space so it does not
-        butt against the header text (ttk draws the heading image after the
-        text, with no built-in gap)."""
-        from PIL import Image, ImageTk
-        from ttkbootstrap.style.icons import IconRenderer
-
-        size = utils.scale_size(self, 14)
-        gap = utils.scale_size(self, 6)
-        glyph = IconRenderer.render(name, size, fg)  # physical-pixel PIL RGBA
-        canvas = Image.new("RGBA", (glyph.width + gap, glyph.height), (0, 0, 0, 0))
-        canvas.paste(glyph, (gap, 0))  # pad on the leading side (text | gap | glyph)
-        # keep a reference (stored on self by the caller) so Tk doesn't GC it
-        return ImageTk.PhotoImage(canvas)
+            self.view.heading(col.cid, text=col.headertext)
 
     def _column_sort_header_update(self, cid):
-        """Show a sort-direction icon on the sorted column heading."""
+        """Add sort character to the sorted column"""
         column: TableColumn = self.cidmap.get(int(cid))
-        image = self._sort_icon(column.columnsort == ASCENDING)
-        self.view.heading(column.cid, text=column.headertext, image=image)
-        self._sorted_cid = column.cid
-
-    def _refresh_sort_icon_theme(self, *_) -> None:
-        """Re-render the active sort icon in the new heading color on a theme
-        switch."""
-        self._sort_icon_fg = None
-        if getattr(self, "_sorted_cid", None) is not None:
-            self._column_sort_header_update(self._sorted_cid)
+        arrow = UPARROW if column.columnsort == ASCENDING else DOWNARROW
+        headertext = f"{column.headertext} {arrow}"
+        self.view.heading(column.cid, text=headertext)
 
     def _resolve_iid_field_index(self):
         """Resolve the iid_field to a column index. This method should be called
@@ -2331,7 +2348,8 @@ class Tableview(ttk.Frame):
         if self._searchable:
             self._build_search_frame()
 
-        table_frame = ttk.Frame(self).pack(fill=BOTH, expand=YES, side=TOP)
+        table_frame = ttk.Frame(self)
+        table_frame.pack(fill=BOTH, expand=YES, side=TOP)
 
         self.view = ttk.Treeview(
             master=table_frame,
@@ -2341,9 +2359,6 @@ class Tableview(ttk.Frame):
             show=HEADINGS,
             bootstyle=f"{bootstyle}-table",
         )
-        # re-tint the active sort icon when the theme (heading color) changes
-        self._sorted_cid = None
-        self.view.bind("<<ThemeChanged>>", self._refresh_sort_icon_theme, "+")
 
         if self._yscrollbar:
             self.ybar = ttk.Scrollbar(
@@ -2379,18 +2394,19 @@ class Tableview(ttk.Frame):
         frame is only created if `searchable=True` when creating the
         widget.
         """
-        frame = ttk.Frame(self, padding=5).pack(fill=X, side=TOP)
+        frame = ttk.Frame(self, padding=5)
+        frame.pack(fill=X, side=TOP)
         ttk.Label(frame, text=MessageCatalog.translate("Search")).pack(side=LEFT, padx=5)
-        searchterm = ttk.Entry(frame, textvariable=self._searchcriteria).pack(fill=X, side=LEFT, expand=YES)
+        searchterm = ttk.Entry(frame, textvariable=self._searchcriteria)
+        searchterm.pack(fill=X, side=LEFT, expand=YES)
         searchterm.bind("<Return>", self._search_table_data)
         searchterm.bind("<KP_Enter>", self._search_table_data)
         if not self._paginated:
             ttk.Button(
                 frame,
-                bootstyle=GHOST,
-                icon="arrow-counterclockwise",
-                icon_only=True,
+                text=MessageCatalog.translate("⎌"),
                 command=self.reset_table,
+                style="symbol.Link.TButton",
             ).pack(side=LEFT)
 
     def _build_pagination_frame(self):
@@ -2398,78 +2414,92 @@ class Tableview(ttk.Frame):
         frame is only built if `pagination=True` when creating the
         widget.
         """
-        pageframe = ttk.Frame(self, padding=5).pack(fill=X, anchor=N)
+        pageframe = ttk.Frame(self)
+        pageframe.pack(fill=X, anchor=N)
 
         ttk.Button(
             pageframe,
-            bootstyle=GHOST,
-            icon="arrow-counterclockwise",
-            icon_only=True,
+            text=MessageCatalog.translate("⎌"),
             command=self.reset_table,
+            style="symbol.Link.TButton",
+        ).pack(side=RIGHT)
+
+        ttk.Separator(pageframe, orient=VERTICAL).pack(side=RIGHT, padx=10)
+
+        ttk.Button(
+            master=pageframe,
+            text="»",
+            command=self.goto_last_page,
+            style="symbol.Link.TButton",
+        ).pack(side=RIGHT, fill=Y)
+        ttk.Button(
+            master=pageframe,
+            text="›",
+            command=self.goto_next_page,
+            style="symbol.Link.TButton",
         ).pack(side=RIGHT, fill=Y)
 
-        self._add_page_separator(pageframe)
-
-        # keep references: the nav buttons disable at the page boundaries
-        # (see _update_pagination_state, called from load_table_data).
-        self._pagelast = ttk.Button(
+        ttk.Button(
             master=pageframe,
-            bootstyle=GHOST,
-            icon="chevron-bar-right",
-            icon_only=True,
-            command=self.goto_last_page,
-        )
-        self._pagelast.pack(side=RIGHT, fill=Y)
-        self._pagenext = ttk.Button(
-            master=pageframe,
-            bootstyle=GHOST,
-            icon="chevron-right",
-            icon_only=True,
-            command=self.goto_next_page,
-        )
-        self._pagenext.pack(side=RIGHT, fill=Y)
-
-        self._pageprev = ttk.Button(
-            master=pageframe,
-            bootstyle=GHOST,
-            icon="chevron-left",
-            icon_only=True,
+            text="‹",
             command=self.goto_prev_page,
-        )
-        self._pageprev.pack(side=RIGHT, fill=Y)
-        self._pagefirst = ttk.Button(
+            style="symbol.Link.TButton",
+        ).pack(side=RIGHT, fill=Y)
+        ttk.Button(
             master=pageframe,
-            bootstyle=GHOST,
-            icon="chevron-bar-left",
-            icon_only=True,
+            text="«",
             command=self.goto_first_page,
-        )
-        self._pagefirst.pack(side=RIGHT, fill=Y)
+            style="symbol.Link.TButton",
+        ).pack(side=RIGHT, fill=Y)
 
-        self._add_page_separator(pageframe)
+        ttk.Separator(pageframe, orient=VERTICAL).pack(side=RIGHT, padx=10)
 
-        lbl = ttk.Label(pageframe, textvariable=self._pagelimit).pack(side=RIGHT, padx=(0, 5))
+        lbl = ttk.Label(pageframe, textvariable=self._pagelimit)
+        lbl.pack(side=RIGHT, padx=(0, 5))
         ttk.Label(pageframe, text=MessageCatalog.translate("of")).pack(side=RIGHT, padx=(5, 0))
 
-        index = ttk.Entry(pageframe, textvariable=self._pageindex, width=4).pack(side=RIGHT)
+        index = ttk.Entry(pageframe, textvariable=self._pageindex, width=4)
+        index.pack(side=RIGHT)
         index.bind("<Return>", self.goto_page, "+")
         index.bind("<KP_Enter>", self.goto_page, "+")
 
         ttk.Label(pageframe, text=MessageCatalog.translate("Page")).pack(side=RIGHT, padx=5)
 
-    def _add_page_separator(self, parent):
-        """Pack a short vertical divider into the pagination bar.
+    def _build_table_rows(self, rowdata):
+        """Build, load, and configure the DataTableRow objects
 
-        A bare vertical ``ttk.Separator`` requests its full drawn length (the
-        style's baked ~40px), which would make it the tallest child and force
-        an oversized bar. Bounding it in a fixed, DPI-scaled height frame keeps
-        the divider inset and lets the (shorter) controls set the bar height.
+        Parameters:
+
+            rowdata (List):
+                An iterable of row data
         """
-        height, width = utils.scale_size(self, [20, 1])
-        box = ttk.Frame(parent, height=height, width=width)
-        box.pack_propagate(False)
-        box.pack(side=RIGHT, padx=10)
-        ttk.Separator(box, orient=VERTICAL).pack(fill=BOTH, expand=YES)
+        for row in rowdata:
+            self.insert_row(END, row)
+
+    def _build_table_columns(self, coldata):
+        """Build, load, and configure the DataTableColumn objects
+
+        Parameters:
+
+            coldata (list[str|dict[str, Any]]):
+                An iterable of column names or a dictionary of column
+                configuration settings.
+        """
+        for cid, col in enumerate(coldata):
+            if isinstance(col, str):
+                self.tablecolumns.append(
+                    TableColumn(
+                        tableview=self,
+                        cid=cid,
+                        text=col,
+                    )
+                )
+            else:
+                if "text" not in col:
+                    col["text"] = f"Column {cid}"
+                self.tablecolumns.append(
+                    TableColumn(tableview=self, cid=cid, **col)
+                )
 
     # PRIVATE METHODS - WIDGET BINDING
 
@@ -2479,7 +2509,7 @@ class Tableview(ttk.Frame):
         self.view.bind("<Button-1>", self._header_leftclick)
 
         if not self.disable_right_click:
-            if utils.windowing_system(self) == "aqua":
+            if self.tk.call("tk", "windowingsystem") == "aqua":
                 sequence = "<Button-2>"
             else:
                 sequence = "<Button-3>"
@@ -2491,6 +2521,11 @@ class Tableview(ttk.Frame):
 
         # add trace to track pagesize changes
         self._pagesize.trace_add("write", self._trace_pagesize)
+
+    # def _select_pagesize(self, event):
+    #     cbo: ttk.Combobox = self.nametowidget(event.widget)
+    #     cbo.select_clear()
+    #     self.goto_first_page()
 
     def _trace_pagesize(self, *_):
         """Callback for changes to page size"""
@@ -2517,7 +2552,7 @@ class Tableview(ttk.Frame):
             self._rightclickmenu_cell.tk_popup(event)
 
 
-class TableCellRightClickMenu(ttk.Menu):
+class TableCellRightClickMenu(tk.Menu):
     """A right-click menu object for the tableview cells - INTERNAL"""
 
     def __init__(self, master: Tableview):
@@ -2535,110 +2570,110 @@ class TableCellRightClickMenu(ttk.Menu):
 
         config = {
             "sortascending": {
-                "label": MessageCatalog.translate("Sort Ascending"),
+                "label": f'''⬆  {MessageCatalog.translate("Sort Ascending")}''',
                 "command": self.sort_column_ascending,
             },
             "sortdescending": {
-                "label": MessageCatalog.translate("Sort Descending"),
+                "label": f'''⬇  {MessageCatalog.translate("Sort Descending")}''',
                 "command": self.sort_column_descending,
             },
             "clearfilter": {
-                "label": MessageCatalog.translate("Clear filters"),
+                "label": f'''{MessageCatalog.translate("⎌")} {MessageCatalog.translate("Clear filters")}''',
                 "command": self.master.reset_row_filters,
             },
             "filterbyvalue": {
-                "label": MessageCatalog.translate("Filter by cell's value"),
+                "label": f'''{MessageCatalog.translate("Filter by cell's value")}''',
                 "command": self.filter_to_cell_value,
             },
             "hiderows": {
-                "label": MessageCatalog.translate("Hide select rows"),
+                "label": f'''{MessageCatalog.translate("Hide select rows")}''',
                 "command": self.hide_selected_rows,
             },
             "showrows": {
-                "label": MessageCatalog.translate("Show only select rows"),
+                "label": f'''{MessageCatalog.translate("Show only select rows")}''',
                 "command": self.filter_to_selected_rows,
             },
             "exportall": {
-                "label": MessageCatalog.translate("Export all records"),
+                "label": f'''{MessageCatalog.translate("Export all records")}''',
                 "command": self.export_all_records,
             },
             "exportpage": {
-                "label": MessageCatalog.translate("Export current page"),
+                "label": f'''{MessageCatalog.translate("Export current page")}''',
                 "command": self.export_current_page,
             },
             "exportselection": {
-                "label": MessageCatalog.translate("Export current selection"),
+                "label": f'''{MessageCatalog.translate("Export current selection")}''',
                 "command": self.export_current_selection,
             },
             "exportfiltered": {
-                "label": MessageCatalog.translate("Export records in filter"),
+                "label": f'''{MessageCatalog.translate("Export records in filter")}''',
                 "command": self.export_records_in_filter,
             },
             "moveup": {
-                "label": MessageCatalog.translate("Move up"),
+                "label": f'''↑ {MessageCatalog.translate("Move up")}''',
                 "command": self.move_row_up
             },
             "movedown": {
-                "label": MessageCatalog.translate("Move down"),
+                "label": f'''↓ {MessageCatalog.translate("Move down")}''',
                 "command": self.move_row_down,
             },
             "movetotop": {
-                "label": MessageCatalog.translate("Move to top"),
+                "label": f'''⤒ {MessageCatalog.translate("Move to top")}''',
                 "command": self.move_row_to_top,
             },
             "movetobottom": {
-                "label": MessageCatalog.translate("Move to bottom"),
+                "label": f'''⤓ {MessageCatalog.translate("Move to bottom")}''',
                 "command": self.move_row_to_bottom,
             },
             "alignleft": {
-                "label": MessageCatalog.translate("Align left"),
+                "label": f'''◧  {MessageCatalog.translate("Align left")}''',
                 "command": self.align_column_left,
             },
             "aligncenter": {
-                "label": MessageCatalog.translate("Align center"),
+                "label": f'''◫  {MessageCatalog.translate("Align center")}''',
                 "command": self.align_column_center,
             },
             "alignright": {
-                "label": MessageCatalog.translate("Align right"),
+                "label": f'''◨  {MessageCatalog.translate("Align right")}''',
                 "command": self.align_column_right,
             },
             "deleterows": {
-                "label": MessageCatalog.translate("Delete selected rows"),
+                "label": f'''🞨  {MessageCatalog.translate("Delete selected rows")}''',
                 "command": self.delete_selected_rows,
             },
         }
-        sort_menu = ttk.Menu(self, tearoff=False)
+        sort_menu = tk.Menu(self, tearoff=False)
         sort_menu.add_command(cnf=config["sortascending"])
         sort_menu.add_command(cnf=config["sortdescending"])
-        self.add_cascade(menu=sort_menu, label=MessageCatalog.translate("Sort"))
+        self.add_cascade(menu=sort_menu, label=f'''⇅  {MessageCatalog.translate("Sort")}''')
 
-        filter_menu = ttk.Menu(self, tearoff=False)
+        filter_menu = tk.Menu(self, tearoff=False)
         filter_menu.add_command(cnf=config["clearfilter"])
         filter_menu.add_separator()
         filter_menu.add_command(cnf=config["filterbyvalue"])
         filter_menu.add_command(cnf=config["hiderows"])
         filter_menu.add_command(cnf=config["showrows"])
-        self.add_cascade(menu=filter_menu, label=MessageCatalog.translate("Filter"))
+        self.add_cascade(menu=filter_menu, label=f'''⧨  {MessageCatalog.translate("Filter")}''')
 
-        export_menu = ttk.Menu(self, tearoff=False)
+        export_menu = tk.Menu(self, tearoff=False)
         export_menu.add_command(cnf=config["exportall"])
         export_menu.add_command(cnf=config["exportpage"])
         export_menu.add_command(cnf=config["exportselection"])
         export_menu.add_command(cnf=config["exportfiltered"])
-        self.add_cascade(menu=export_menu, label=MessageCatalog.translate("Export"))
+        self.add_cascade(menu=export_menu, label=f'''↔  {MessageCatalog.translate("Export")}''')
 
-        move_menu = ttk.Menu(self, tearoff=False)
+        move_menu = tk.Menu(self, tearoff=False)
         move_menu.add_command(cnf=config["moveup"])
         move_menu.add_command(cnf=config["movedown"])
         move_menu.add_command(cnf=config["movetotop"])
         move_menu.add_command(cnf=config["movetobottom"])
-        self.add_cascade(menu=move_menu, label=MessageCatalog.translate("Move"))
+        self.add_cascade(menu=move_menu, label=f'''⇵  {MessageCatalog.translate("Move")}''')
 
-        align_menu = ttk.Menu(self, tearoff=False)
+        align_menu = tk.Menu(self, tearoff=False)
         align_menu.add_command(cnf=config["alignleft"])
         align_menu.add_command(cnf=config["aligncenter"])
         align_menu.add_command(cnf=config["alignright"])
-        self.add_cascade(menu=align_menu, label=MessageCatalog.translate("Align"))
+        self.add_cascade(menu=align_menu, label=f'''↦  {MessageCatalog.translate("Align")}''')
         self.add_command(cnf=config["deleterows"])
 
     def tk_popup(self, event):
@@ -2717,7 +2752,7 @@ class TableCellRightClickMenu(ttk.Menu):
 
     def move_row_down(self):
         """Move the selected row below the next sibling"""
-        self.master.move_selected_row_down()
+        self.master.move_row_down()
 
     def align_column_left(self):
         "Left align the column text"
@@ -2742,7 +2777,7 @@ class TableCellRightClickMenu(ttk.Menu):
             self.view.selection_set(prev_item)
 
 
-class TableHeaderRightClickMenu(ttk.Menu):
+class TableHeaderRightClickMenu(tk.Menu):
     """A right-click menu object for the tableview header - INTERNAL"""
 
     def __init__(self, master: Tableview):
@@ -2753,7 +2788,7 @@ class TableHeaderRightClickMenu(ttk.Menu):
                 The parent object
         """
         super().__init__(master, tearoff=False)
-        self.master: Tableview = master
+        self.master: Tableview = self.master
         self.view: ttk.Treeview = master.view
         self.event = None
         self.columnvars = []
@@ -2761,43 +2796,43 @@ class TableHeaderRightClickMenu(ttk.Menu):
 
         config = {
             "movetoright": {
-                "label": MessageCatalog.translate("Move to right"),
+                "label": f'''→  {MessageCatalog.translate("Move to right")}''',
                 "command": self.move_column_right,
             },
             "movetoleft": {
-                "label": MessageCatalog.translate("Move to left"),
+                "label": f'''←  {MessageCatalog.translate("Move to left")}''',
                 "command": self.move_column_left,
             },
             "movetofirst": {
-                "label": MessageCatalog.translate("Move to first"),
+                "label": f'''⇤  {MessageCatalog.translate("Move to first")}''',
                 "command": self.move_column_to_first,
             },
             "movetolast": {
-                "label": MessageCatalog.translate("Move to last"),
+                "label": f'''⇥  {MessageCatalog.translate("Move to last")}''',
                 "command": self.move_column_to_last,
             },
             "alignleft": {
-                "label": MessageCatalog.translate("Align left"),
+                "label": f'''◧  {MessageCatalog.translate("Align left")}''',
                 "command": self.align_heading_left,
             },
             "alignright": {
-                "label": MessageCatalog.translate("Align right"),
+                "label": f'''◨  {MessageCatalog.translate("Align right")}''',
                 "command": self.align_heading_right,
             },
             "aligncenter": {
-                "label": MessageCatalog.translate("Align center"),
+                "label": f'''◫  {MessageCatalog.translate("Align center")}''',
                 "command": self.align_heading_center,
             },
             "resettable": {
-                "label": MessageCatalog.translate("Reset table"),
+                "label": f'''{MessageCatalog.translate("⎌")}  {MessageCatalog.translate("Reset table")}''',
                 "command": self.master.reset_table,
             },
             "deletecolumn": {
-                "label": MessageCatalog.translate("Delete column"),
+                "label": f'''🞨  {MessageCatalog.translate("Delete column")}''',
                 "command": self.delete_column,
             },
             "hidecolumn": {
-                "label": MessageCatalog.translate("Hide column"),
+                "label": f'''◑  {MessageCatalog.translate("Hide column")}''',
                 "command": self.hide_column,
             },
         }
@@ -2806,22 +2841,22 @@ class TableHeaderRightClickMenu(ttk.Menu):
 
         # HIDE & SHOW
         self._build_show_menu()
-        self.add_cascade(menu=self._show_menu, label=MessageCatalog.translate("Columns"))
+        self.add_cascade(menu=self._show_menu, label=f'''±  {MessageCatalog.translate("Columns")}''')
         self.add_separator()
 
         # MOVE MENU
-        move_menu = ttk.Menu(self, tearoff=False)
+        move_menu = tk.Menu(self, tearoff=False)
         move_menu.add_command(cnf=config["movetoleft"])
         move_menu.add_command(cnf=config["movetoright"])
         move_menu.add_command(cnf=config["movetofirst"])
         move_menu.add_command(cnf=config["movetolast"])
-        self.add_cascade(menu=move_menu, label=MessageCatalog.translate("Move"))
+        self.add_cascade(menu=move_menu, label=f'''⇄  {MessageCatalog.translate("Move")}''')
 
-        align_menu = ttk.Menu(self, tearoff=False)
+        align_menu = tk.Menu(self, tearoff=False)
         align_menu.add_command(cnf=config["alignleft"])
         align_menu.add_command(cnf=config["aligncenter"])
         align_menu.add_command(cnf=config["alignright"])
-        self.add_cascade(menu=align_menu, label=MessageCatalog.translate("Align"))
+        self.add_cascade(menu=align_menu, label=f'''↦  {MessageCatalog.translate("Align")}''')
         self.add_command(cnf=config["hidecolumn"])
         self.add_command(cnf=config["deletecolumn"])
 
@@ -2840,7 +2875,7 @@ class TableHeaderRightClickMenu(ttk.Menu):
         if self._show_menu is not None:
             self._show_menu.delete(0, END)
         else:
-            self._show_menu = ttk.Menu(self, tearoff=False)
+            self._show_menu = tk.Menu(self, tearoff=False)
 
         self._show_menu.add_command(
             label=MessageCatalog.translate("Show All"), command=self.show_all_columns
@@ -2868,7 +2903,7 @@ class TableHeaderRightClickMenu(ttk.Menu):
         variable = f"column_{cid}"
         toggled = self.getvar(variable)
         if toggled:
-            self.master.show_selected_column(cid=int(cid))
+            self.master.unhide_selected_column(cid=int(cid))
         else:
             self.master.hide_selected_column(cid=int(cid))
 
