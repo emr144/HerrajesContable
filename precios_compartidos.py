@@ -661,6 +661,13 @@ def actualizar_coeficientes_proveedor(supplier_id, coefficient):
 
 
 def actualizar_parametros_proveedor(supplier_id, descuento, incremento, coefficient):
+    descuento = float(descuento)
+    incremento = float(incremento)
+    if not math.isfinite(descuento) or not 0 <= descuento <= 1:
+        raise ValueError("El descuento adicional debe estar entre 0 y 100%.")
+    if not math.isfinite(incremento) or incremento < 0:
+        raise ValueError("El incremento adicional debe ser un número finito no negativo.")
+
     _ensure_schema()
     connection = _connect()
     try:
@@ -668,6 +675,20 @@ def actualizar_parametros_proveedor(supplier_id, descuento, incremento, coeffici
             before = _get_supplier_snapshot(cursor, supplier_id)
             if before["proveedor"] is None:
                 raise ValueError("El proveedor ya no existe en el catálogo compartido.")
+            proveedor = before["proveedor"]
+            descuento_actual = float(proveedor.get("descuento_global") or 0)
+            incremento_actual = float(proveedor.get("incremento_global") or 0)
+            if (not math.isfinite(descuento_actual) or not 0 <= descuento_actual <= 1
+                    or not math.isfinite(incremento_actual) or incremento_actual < 0):
+                raise ValueError("Los porcentajes guardados del proveedor no son válidos.")
+            descuento_total = descuento_actual
+            incremento_total = incremento_actual
+            if descuento:
+                descuento_total = 1 - (1 - descuento_actual) * (1 - descuento)
+            if incremento:
+                incremento_total = (1 + incremento_actual) * (1 + incremento) - 1
+            if not math.isfinite(incremento_total):
+                raise ValueError("El incremento acumulado es demasiado grande.")
             actualizados = sum(
                 1 for product in before["productos"]
                 if product.get("estado") == "ACTIVO"
@@ -677,7 +698,7 @@ def actualizar_parametros_proveedor(supplier_id, descuento, incremento, coeffici
                 SET descuento_global = %s, incremento_global = %s,
                     fecha_modif_coeficiente = CURRENT_DATE
                 WHERE id = %s
-            """, (float(descuento), float(incremento), supplier_id))
+            """, (descuento_total, incremento_total, supplier_id))
             cursor.execute("""
                 UPDATE public.productos SET coeficiente_ganancia = %s
                 WHERE proveedor_id = %s AND estado = 'ACTIVO'

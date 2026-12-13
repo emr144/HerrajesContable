@@ -98,12 +98,14 @@ def montar_interfaz(parent):
 
     def cargar_valores_proveedor(_=None):
         """Muestra los valores guardados del proveedor para no pisarlos con los por defecto."""
+        ventana.proveedor_cargado_id = None
         pid = ventana.proveedor_map.get(combo_proveedores.get())
         if not pid: return
         try:
             precios_compartidos.sincronizar_catalogo()
-        except Exception:
-            pass
+        except Exception as e:
+            messagebox.showerror("Error", f"No se pudieron cargar los valores del proveedor.\n\n{e}")
+            return
         conn = database.conectar()
         try:
             r = conn.execute("SELECT descuento_global, incremento_global FROM proveedores WHERE id = ?", (pid,)).fetchone()
@@ -111,10 +113,17 @@ def montar_interfaz(parent):
                              "ORDER BY (estado = 'ACTIVO') DESC LIMIT 1", (pid,)).fetchone()
         finally:
             conn.close()
+        if r is None:
+            messagebox.showerror("Error", "El proveedor seleccionado ya no existe.")
+            return
         for ent, val in ((entry_desc, (r[0] or 0) * 100 if r else 0), (entry_inc, (r[1] or 0) * 100 if r else 0),
                          (entry_coef, c[0] if c else 1.6)):
             ent.delete(0, tk.END)
             ent.insert(0, f"{val:g}")
+        for ent in (entry_desc_adicional, entry_inc_adicional):
+            ent.delete(0, tk.END)
+            ent.insert(0, "0")
+        ventana.proveedor_cargado_id = pid
 
     def seleccionar_archivo():
         path = filedialog.askopenfilename(filetypes=[("Archivos Excel", "*.xlsx")])
@@ -130,16 +139,24 @@ def montar_interfaz(parent):
             return
         
         proveedor_id = ventana.proveedor_map.get(prov)
+        if proveedor_id is None or proveedor_id != ventana.proveedor_cargado_id:
+            messagebox.showerror("Error", "Vuelva a seleccionar el proveedor para cargar sus valores.")
+            return
         
         try:
-            desc = _leer_numero(entry_desc.get(), "Descuento") / 100
-            inc = _leer_numero(entry_inc.get(), "Incremento") / 100
+            desc = _leer_numero(entry_desc_adicional.get(), "Descuento adicional") / 100
+            inc = _leer_numero(entry_inc_adicional.get(), "Incremento adicional") / 100
             coef = _leer_numero(entry_coef.get(), "Coeficiente")
         except ValueError as e:
             messagebox.showerror("Error", str(e))
             return
 
-        confirmar = messagebox.askyesno("Confirmar", f"¿Desea actualizar los coeficientes de {prov} y todos sus productos en la nube?")
+        confirmar = messagebox.askyesno(
+            "Confirmar",
+            f"¿Aplicar a {prov} un descuento adicional de {desc * 100:g}% y "
+            f"un incremento adicional de {inc * 100:g}% sobre los precios actuales?\n\n"
+            f"El coeficiente {coef:g} se aplicará a todos sus productos activos.",
+        )
         if not confirmar: return
 
         try:
@@ -149,7 +166,7 @@ def montar_interfaz(parent):
 
             messagebox.showinfo(
                 "Éxito",
-                f"Descuento, incremento y coeficientes de {prov} se actualizaron "
+                f"Se acumularon los porcentajes y se actualizaron los coeficientes de {prov} "
                 f"en Supabase ({actualizados} productos).",
             )
             cargar_valores_proveedor()
@@ -183,6 +200,10 @@ def montar_interfaz(parent):
         if not prov or not arch:
             messagebox.showwarning("Atención", "Seleccione proveedor y archivo.")
             return
+        proveedor_id = ventana.proveedor_map.get(prov)
+        if proveedor_id is None or proveedor_id != ventana.proveedor_cargado_id:
+            messagebox.showerror("Error", "Vuelva a seleccionar el proveedor para cargar sus valores.")
+            return
         
         try:
             f_db = pd.to_datetime(entry_fecha.get().strip(), dayfirst=True).strftime('%Y-%m-%d')
@@ -196,7 +217,7 @@ def montar_interfaz(parent):
         btn_importar.config(state="disabled", text="Sincronizando...")
         ventana.update_idletasks()
         
-        res = _ejecutar_importacion(ventana.proveedor_map[prov], arch, entry_num.get(), f_db, d, i, c)
+        res = _ejecutar_importacion(proveedor_id, arch, entry_num.get(), f_db, d, i, c)
         
         if res.startswith("❌"):
             messagebox.showerror("Error de importación", res)
@@ -206,6 +227,7 @@ def montar_interfaz(parent):
 
     ventana = tk.Frame(parent, bg=st.BG_MAIN, padx=30, pady=20)
     ventana.refrescar_contenido = cargar_proveedores
+    ventana.proveedor_cargado_id = None
 
     tk.Label(ventana, text="Sincronización de Precios", font=st.FONT_TITLE, bg=st.BG_MAIN, fg=st.TEXT_PRIMARY).pack(pady=10)
     
@@ -213,41 +235,70 @@ def montar_interfaz(parent):
     combo_proveedores.pack(fill="x", pady=5)
     combo_proveedores.bind("<<ComboboxSelected>>", cargar_valores_proveedor)
 
-    f = tk.Frame(ventana, bg=st.BG_CARD, padx=15, pady=15)
-    f.pack(fill="x", pady=10)
-    
-    # Entradas
-    tk.Label(f, text="N° Lista:", bg=st.BG_CARD, fg="white").grid(row=0, column=0, sticky="w")
-    entry_num = tk.Entry(f, **st.estilo_entrada()); entry_num.grid(row=0, column=1, pady=2)
-    
-    tk.Label(f, text="Fecha:", bg=st.BG_CARD, fg="white").grid(row=1, column=0, sticky="w")
-    entry_fecha = tk.Entry(f, **st.estilo_entrada()); entry_fecha.grid(row=1, column=1, pady=2)
+    datos_lista = tk.Frame(ventana, bg=st.BG_CARD, padx=15, pady=10)
+    datos_lista.pack(fill="x", pady=(10, 5))
+
+    tk.Label(datos_lista, text="N° Lista:", bg=st.BG_CARD, fg="white").grid(row=0, column=0, sticky="w")
+    entry_num = tk.Entry(datos_lista, **st.estilo_entrada()); entry_num.grid(row=0, column=1, pady=2)
+
+    tk.Label(datos_lista, text="Fecha:", bg=st.BG_CARD, fg="white").grid(row=1, column=0, sticky="w")
+    entry_fecha = tk.Entry(datos_lista, **st.estilo_entrada()); entry_fecha.grid(row=1, column=1, pady=2)
     entry_fecha.insert(0, pd.Timestamp.now().strftime('%d-%m-%Y'))
 
-    tk.Label(f, text="Descuento %:", bg=st.BG_CARD, fg="white").grid(row=2, column=0, sticky="w")
-    entry_desc = tk.Entry(f, **st.estilo_entrada()); entry_desc.grid(row=2, column=1, pady=2); entry_desc.insert(0, "0")
+    tk.Label(datos_lista, text="Coeficiente (para ambas acciones):", bg=st.BG_CARD, fg="white").grid(row=2, column=0, sticky="w")
+    entry_coef = tk.Entry(datos_lista, **st.estilo_entrada()); entry_coef.grid(row=2, column=1, pady=2); entry_coef.insert(0, "1.6")
+    datos_lista.columnconfigure(1, weight=1)
 
-    tk.Label(f, text="Incremento %:", bg=st.BG_CARD, fg="white").grid(row=3, column=0, sticky="w")
-    entry_inc = tk.Entry(f, **st.estilo_entrada()); entry_inc.grid(row=3, column=1, pady=2); entry_inc.insert(0, "0")
-
-    tk.Label(f, text="Coeficiente:", bg=st.BG_CARD, fg="white").grid(row=4, column=0, sticky="w")
-    entry_coef = tk.Entry(f, **st.estilo_entrada()); entry_coef.grid(row=4, column=1, pady=2); entry_coef.insert(0, "1.6")
-
-    f.columnconfigure(1, weight=1)
-
-    # Selección de Archivo
     ruta_archivo = tk.StringVar()
-    btn_file = tk.Button(ventana, text="📂 Seleccionar Excel", command=seleccionar_archivo, **st.estilo_boton(st.ACCENT))
-    btn_file.pack(fill="x", pady=5)
-    label_archivo = tk.Label(ventana, text="Ningún archivo seleccionado", bg=st.BG_MAIN, fg="gray")
-    label_archivo.pack()
+    bloque_excel = tk.LabelFrame(
+        ventana, text="IMPORTAR EXCEL — reemplaza los porcentajes actuales",
+        bg=st.BG_CARD, fg="white", padx=12, pady=8,
+    )
+    bloque_excel.pack(fill="x", pady=5)
 
-    # Botones de Acción
-    btn_importar = tk.Button(ventana, text="🚀 Iniciar Importación Completa", command=iniciar, **st.estilo_boton())
-    btn_importar.pack(fill="x", pady=(10, 5))
+    tk.Label(bloque_excel, text="Descuento para importar %:", bg=st.BG_CARD, fg="white").grid(row=0, column=0, sticky="w")
+    entry_desc = tk.Entry(bloque_excel, **st.estilo_entrada()); entry_desc.grid(row=0, column=1, pady=2); entry_desc.insert(0, "0")
 
-    btn_solo_coef = tk.Button(ventana, text="⚡ Actualizar Solo Coeficientes (Sin Excel)", command=actualizar_solo_coeficientes, **st.estilo_boton(st.ACCENT))
-    btn_solo_coef.pack(fill="x", pady=5)
+    tk.Label(bloque_excel, text="Incremento para importar %:", bg=st.BG_CARD, fg="white").grid(row=1, column=0, sticky="w")
+    entry_inc = tk.Entry(bloque_excel, **st.estilo_entrada()); entry_inc.grid(row=1, column=1, pady=2); entry_inc.insert(0, "0")
+
+    btn_file = tk.Button(
+        bloque_excel, text="📂 Seleccionar Excel", command=seleccionar_archivo,
+        **st.estilo_boton(st.ACCENT),
+    )
+    btn_file.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(6, 2))
+    label_archivo = tk.Label(bloque_excel, text="Ningún archivo seleccionado", bg=st.BG_CARD, fg="gray")
+    label_archivo.grid(row=3, column=0, columnspan=2, pady=2)
+    btn_importar = tk.Button(
+        bloque_excel, text="🚀 Importar lista desde Excel", command=iniciar,
+        **st.estilo_boton(),
+    )
+    btn_importar.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(5, 0))
+    bloque_excel.columnconfigure(1, weight=1)
+
+    bloque_sin_excel = tk.LabelFrame(
+        ventana, text="AJUSTAR PRECIOS SIN EXCEL — acumula sobre los valores actuales",
+        bg=st.BG_CARD, fg="white", padx=12, pady=8,
+    )
+    bloque_sin_excel.pack(fill="x", pady=5)
+    tk.Label(
+        bloque_sin_excel,
+        text="Ingresá la variación adicional aquí; no uses los campos del bloque Excel.",
+        bg=st.BG_CARD, fg="white", anchor="w",
+    ).grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+
+    tk.Label(bloque_sin_excel, text="Descuento adicional %:", bg=st.BG_CARD, fg="white").grid(row=1, column=0, sticky="w")
+    entry_desc_adicional = tk.Entry(bloque_sin_excel, **st.estilo_entrada()); entry_desc_adicional.grid(row=1, column=1, pady=2); entry_desc_adicional.insert(0, "0")
+
+    tk.Label(bloque_sin_excel, text="Incremento adicional %:", bg=st.BG_CARD, fg="white").grid(row=2, column=0, sticky="w")
+    entry_inc_adicional = tk.Entry(bloque_sin_excel, **st.estilo_entrada()); entry_inc_adicional.grid(row=2, column=1, pady=2); entry_inc_adicional.insert(0, "0")
+
+    btn_solo_coef = tk.Button(
+        bloque_sin_excel, text="⚡ Aplicar variaciones y coeficiente SIN EXCEL",
+        command=actualizar_solo_coeficientes, **st.estilo_boton(st.ACCENT),
+    )
+    btn_solo_coef.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(7, 0))
+    bloque_sin_excel.columnconfigure(1, weight=1)
 
     btn_deshacer = tk.Button(ventana, text="↩ Deshacer última actualización", command=deshacer, **st.estilo_boton(st.RED_ERROR))
     btn_deshacer.pack(fill="x", pady=5)

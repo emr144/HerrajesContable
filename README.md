@@ -14,6 +14,13 @@ para crear tablas, funciones y triggers. Todas las PCs deben usar la misma base
 Supabase y tener instalada esta versión; la copia local se sincroniza con la nube
 y los productos que ya no existen allí quedan inactivos.
 
+En **Importar**, los porcentajes para importar reemplazan los porcentajes guardados
+al cargar un Excel. Para modificar precios sin Excel, los campos de descuento e
+incremento adicionales se aplican sobre los precios actuales y se acumulan: dos
+incrementos sucesivos del 10% equivalen a un 21% en total. El botón sin Excel
+también aplica el coeficiente indicado a todos los productos activos del proveedor.
+Los campos adicionales vuelven a cero después de actualizar o cambiar de proveedor.
+
 En **Productos**, **Porcentajes compartidos** permite cambiar las listas Particular
 1/2 y el recargo de tarjeta para todas las PCs. **Historial / deshacer** muestra los
 cambios persistentes hechos desde la aplicación y permite seleccionar un movimiento
